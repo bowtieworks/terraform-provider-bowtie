@@ -146,21 +146,18 @@ func (c *Client) modifyUserGroup(action, groupID string, userIDs []string) (*Mod
 }
 
 func (c *Client) DeleteGroup(groupID string) error {
-	req, err := http.NewRequest(http.MethodDelete, c.getHostURL(fmt.Sprintf("/group/%s", groupID)), nil)
-	if err != nil {
-		return err
-	}
-
-	_, err = c.doRequest(req)
-	return err
+	return c.delete(fmt.Sprintf("/group/%s", groupID))
 }
 
 func (c *Client) SetGroupMembership(groupID string, users []string) error {
 	var userIDPayloads []map[string]string = []map[string]string{}
 	for _, userId := range users {
-		userIDPayloads = append(userIDPayloads, map[string]string{
-			"id": userId,
-		})
+		// The Controller looks a user up by whichever field is named.
+		field := "id"
+		if strings.Contains(userId, "@") {
+			field = "email"
+		}
+		userIDPayloads = append(userIDPayloads, map[string]string{field: userId})
 	}
 
 	payload := SetUserGroupMembershipPayload{

@@ -2,6 +2,7 @@ package resources
 
 import (
 	"context"
+	"strings"
 
 	"github.com/bowtieworks/terraform-provider-bowtie/internal/bowtie/client"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -103,6 +104,15 @@ func (g *GroupMembershipResource) Read(ctx context.Context, req resource.ReadReq
 
 	groupInfo, err := g.client.ListUsersInGroup(plan.GroupID.ValueString())
 	if err != nil {
+		if isNotFoundError(err) {
+			resp.Diagnostics.AddAttributeWarning(
+				path.Root("group_id"),
+				"Group not found, removing its membership from state",
+				plan.GroupID.ValueString(),
+			)
+			resp.State.RemoveResource(ctx)
+			return
+		}
 		resp.Diagnostics.AddError(
 			"Failed listing users in group",
 			"Unexpected error listing users in group: "+plan.GroupID.ValueString()+" err: "+err.Error(),
@@ -110,7 +120,20 @@ func (g *GroupMembershipResource) Read(ctx context.Context, req resource.ReadReq
 		return
 	}
 
-	stateUsers, diags := types.SetValueFrom(ctx, types.StringType, groupInfo.Users)
+	var prior []string
+	if !plan.Users.IsNull() {
+		resp.Diagnostics.Append(plan.Users.ElementsAs(ctx, &prior, false)...)
+	}
+	members, err := g.asConfigured(groupInfo.Users, prior)
+	if err != nil {
+		resp.Diagnostics.AddError(
+			"Failed listing users in group",
+			"Unexpected error looking up the emails of the users in group: "+plan.GroupID.ValueString()+" err: "+err.Error(),
+		)
+		return
+	}
+
+	stateUsers, diags := types.SetValueFrom(ctx, types.StringType, members)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -119,6 +142,48 @@ func (g *GroupMembershipResource) Read(ctx context.Context, req resource.ReadReq
 	plan.Users = stateUsers
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
+}
+
+// asConfigured returns the members the way the configuration names them. The
+// Controller accepts emails but only reports IDs, so without this a membership
+// written with emails would show a change on every plan.
+func (g *GroupMembershipResource) asConfigured(ids, prior []string) ([]string, error) {
+	byEmail := map[string]bool{}
+	for _, user := range prior {
+		if strings.Contains(user, "@") {
+			byEmail[strings.ToLower(user)] = true
+		}
+	}
+	if len(byEmail) == 0 {
+		return ids, nil
+	}
+
+	users, err := g.client.GetUsers()
+	if err != nil {
+		return nil, err
+	}
+
+	members := []string{}
+	named := map[string]bool{}
+	for _, user := range prior {
+		named[user] = true
+	}
+	for _, id := range ids {
+		email := users[id].Email
+		if !byEmail[strings.ToLower(email)] {
+			members = append(members, id)
+			continue
+		}
+		for _, user := range prior {
+			if strings.EqualFold(user, email) {
+				members = append(members, user)
+			}
+		}
+		if named[id] {
+			members = append(members, id)
+		}
+	}
+	return members, nil
 }
 
 func (g *GroupMembershipResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
@@ -162,7 +227,7 @@ func (g *GroupMembershipResource) Delete(ctx context.Context, req resource.Delet
 	}
 
 	err := g.client.SetGroupMembership(plan.GroupID.ValueString(), []string{})
-	if err != nil {
+	if err != nil && !isNotFoundError(err) {
 		resp.Diagnostics.AddError(
 			"failed to remove all users from the group",
 			"Unexpected error removing users from group: "+plan.GroupID.ValueString()+" err: "+err.Error(),
