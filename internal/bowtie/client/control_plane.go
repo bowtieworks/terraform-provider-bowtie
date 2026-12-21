@@ -51,12 +51,18 @@ type DNS struct {
 	IsDropAll        bool                  `json:"is_drop_all"`
 	IsSearchDomain   bool                  `json:"is_search_domain"`
 	DNS64Exclude     map[string]DNSExclude `json:"dns64_exclude"`
+	// StrategyDNS64 and StrategyResolver supersede is_dns64 and is_drop_all,
+	// which the Controller only honors when they turn the behavior on. Always
+	// send the strategies so that turning it off works too.
+	StrategyDNS64     string `json:"strategy_dns64,omitempty"`
+	StrategyResolver  string `json:"strategy_resolver,omitempty"`
+	SearchDomainOrder *int64 `json:"search_domain_order,omitempty"`
 }
 
 type DNSBlockList struct {
 	ID              string `json:"id"`
 	Name            string `json:"name"`
-	Upstream        string `json:"upstream,omitempty"`
+	Upstream        string `json:"upstream"`
 	OverrideToAllow string `json:"override_to_allow"`
 	IsAllowlist     bool   `json:"is_allowlist"`
 }

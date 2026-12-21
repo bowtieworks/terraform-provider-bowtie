@@ -8,9 +8,11 @@ import (
 
 	"github.com/bowtieworks/terraform-provider-bowtie/internal/bowtie/client"
 	"github.com/google/uuid"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
@@ -20,6 +22,7 @@ import (
 // Ensure provider defined types fully satisfy framework interfaces.
 var _ resource.Resource = &dnsBlockListResource{}
 var _ resource.ResourceWithImportState = &dnsBlockListResource{}
+var _ resource.ResourceWithValidateConfig = &dnsBlockListResource{}
 
 type dnsBlockListResource struct {
 	client *client.Client
@@ -31,6 +34,7 @@ type dnsBlockListResourceModel struct {
 	LastUpdated     types.String `tfsdk:"last_updated"`
 	Upstream        types.String `tfsdk:"upstream"`
 	OverrideToAllow types.List   `tfsdk:"override_to_allow"`
+	IsAllowlist     types.Bool   `tfsdk:"is_allowlist"`
 }
 
 func NewDNSBlockListResource() resource.Resource {
@@ -87,7 +91,7 @@ Names may be given as upstream URLs which will be retrieved periodically.
 			},
 			"upstream": schema.StringAttribute{
 				Optional:            true,
-				MarkdownDescription: "An upstream URL that returns a DNS block list.",
+				MarkdownDescription: "An upstream URL that returns a DNS block list. The Controller needs one to create or change a list.",
 				Validators: []validator.String{
 					&urlValidator{},
 				},
@@ -95,9 +99,30 @@ Names may be given as upstream URLs which will be retrieved periodically.
 			"override_to_allow": schema.ListAttribute{
 				ElementType:         types.StringType,
 				Optional:            true,
-				MarkdownDescription: "Optional list of DNS names to exclude from any retrieved DNS block lists.",
+				MarkdownDescription: "Optional list of DNS names to exclude from any retrieved DNS block lists. An allow list cannot have any.",
+			},
+			"is_allowlist": schema.BoolAttribute{
+				Optional:            true,
+				Computed:            true,
+				MarkdownDescription: "Whether the names in this list are allowed instead of blocked. New lists block. Changing this recreates the list.",
+				PlanModifiers: []planmodifier.Bool{
+					boolplanmodifier.UseStateForUnknown(),
+					boolplanmodifier.RequiresReplaceIfConfigured(),
+				},
 			},
 		},
+	}
+}
+
+func (bl *dnsBlockListResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
+	var config dnsBlockListResourceModel
+	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
+	if config.IsAllowlist.ValueBool() && len(config.OverrideToAllow.Elements()) > 0 {
+		resp.Diagnostics.AddAttributeError(
+			path.Root("override_to_allow"),
+			"Allow lists have no exceptions",
+			"override_to_allow must be empty when is_allowlist is true. The Controller discards it.",
+		)
 	}
 }
 
@@ -121,6 +146,17 @@ func (bl *dnsBlockListResource) Configure(ctx context.Context, req resource.Conf
 	bl.client.HTTPClient.Timeout = 30 * time.Second
 }
 
+// requireUpstream explains what the Controller answers with a bare HTTP 500.
+func requireUpstream(upstream types.String, diags *diag.Diagnostics) {
+	if upstream.ValueString() == "" {
+		diags.AddAttributeError(
+			path.Root("upstream"),
+			"Missing upstream",
+			"A DNS block list needs an upstream URL. Lists with contents pasted into the Control Plane cannot be created or changed with Terraform.",
+		)
+	}
+}
+
 func (bl *dnsBlockListResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var plan dnsBlockListResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
@@ -128,8 +164,12 @@ func (bl *dnsBlockListResource) Create(ctx context.Context, req resource.CreateR
 		return
 	}
 
-	overrides := []string{}
-	resp.Diagnostics.Append(plan.OverrideToAllow.ElementsAs(ctx, &overrides, false)...)
+	overrides := listToStrings(ctx, plan.OverrideToAllow, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	requireUpstream(plan.Upstream, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -143,6 +183,7 @@ func (bl *dnsBlockListResource) Create(ctx context.Context, req resource.CreateR
 		plan.Name.ValueString(),
 		plan.Upstream.ValueString(),
 		strings.Join(overrides, "\n"),
+		plan.IsAllowlist.ValueBool(),
 	)
 
 	if err != nil {
@@ -152,6 +193,7 @@ func (bl *dnsBlockListResource) Create(ctx context.Context, req resource.CreateR
 		)
 		return
 	}
+	fillUnknown(&plan.IsAllowlist, types.BoolValue(false))
 
 	plan.LastUpdated = types.StringValue(time.Now().Format(time.RFC850))
 
@@ -188,16 +230,23 @@ func (bl *dnsBlockListResource) Read(ctx context.Context, req resource.ReadReque
 	}
 
 	state.Name = types.StringValue(blocklist.Name)
-	state.Upstream = types.StringValue(blocklist.Upstream)
-
-	overrides, diags := types.ListValueFrom(
-		ctx, types.StringType, strings.Split(blocklist.OverrideToAllow, "\n"),
-	)
-	resp.Diagnostics.Append(diags...)
-	if resp.Diagnostics.HasError() {
-		return
+	if blocklist.Upstream != "" || !state.Upstream.IsNull() {
+		state.Upstream = types.StringValue(blocklist.Upstream)
 	}
-	state.OverrideToAllow = overrides
+	state.IsAllowlist = types.BoolValue(blocklist.IsAllowlist)
+
+	names := []string{}
+	if blocklist.OverrideToAllow != "" {
+		names = strings.Split(blocklist.OverrideToAllow, "\n")
+	}
+	if len(names) > 0 || !state.OverrideToAllow.IsNull() {
+		overrides, diags := types.ListValueFrom(ctx, types.StringType, names)
+		resp.Diagnostics.Append(diags...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+		state.OverrideToAllow = overrides
+	}
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
@@ -210,10 +259,27 @@ func (bl *dnsBlockListResource) Update(ctx context.Context, req resource.UpdateR
 		return
 	}
 
-	overrides := []string{}
-	resp.Diagnostics.Append(plan.OverrideToAllow.ElementsAs(ctx, &overrides, false)...)
+	overrides := listToStrings(ctx, plan.OverrideToAllow, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
 		return
+	}
+
+	requireUpstream(plan.Upstream, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	// Only a plan made without a refresh leaves this unknown.
+	if plan.IsAllowlist.IsUnknown() {
+		blocklists, err := bl.client.GetDNSBlockLists()
+		if err != nil {
+			resp.Diagnostics.AddError(
+				"Failed updating the DNS block list",
+				"Unexpected error reading the DNS block list before updating it: "+err.Error(),
+			)
+			return
+		}
+		plan.IsAllowlist = types.BoolValue(blocklists[plan.ID.ValueString()].IsAllowlist)
 	}
 
 	err := bl.client.UpsertDNSBlockList(
@@ -221,6 +287,7 @@ func (bl *dnsBlockListResource) Update(ctx context.Context, req resource.UpdateR
 		plan.Name.ValueString(),
 		plan.Upstream.ValueString(),
 		strings.Join(overrides, "\n"),
+		plan.IsAllowlist.ValueBool(),
 	)
 	if err != nil {
 		resp.Diagnostics.AddError(

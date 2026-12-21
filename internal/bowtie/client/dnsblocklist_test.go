@@ -23,7 +23,7 @@ func TestUpsertDNSBlockListSendsIsAllowlistFalse(t *testing.T) {
 
 	c := newTestClient(t, ts)
 
-	err := c.UpsertDNSBlockList("block-list-1", "Block List", "https://example.com/block.txt", "example.com")
+	err := c.UpsertDNSBlockList("block-list-1", "Block List", "https://example.com/block.txt", "example.com", false)
 	if err != nil {
 		t.Fatalf("UpsertDNSBlockList: %v", err)
 	}
