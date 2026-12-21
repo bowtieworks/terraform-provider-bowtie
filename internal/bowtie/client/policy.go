@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 )
 
@@ -20,6 +21,25 @@ type BowtiePolicy struct {
 	// zero pins the policy to the top of the list.
 	Order  *int64 `json:"order,omitempty"`
 	Status string `json:"status,omitempty"`
+	// IncludeOnlySites limits the policy to these sites; an empty list means
+	// every site. The Controller replaces the whole policy on every write, so
+	// leaving this out of an update widens the policy to every site. It is nil
+	// when the Controller does not report the field.
+	IncludeOnlySites []string `json:"include_only_sites"`
+}
+
+// MarshalJSON leaves out an unset site list, because the Controller rejects
+// null and an empty list is a value of its own.
+func (p BowtiePolicy) MarshalJSON() ([]byte, error) {
+	type fields BowtiePolicy
+	payload := struct {
+		fields
+		IncludeOnlySites *[]string `json:"include_only_sites,omitempty"`
+	}{fields: fields(p)}
+	if p.IncludeOnlySites != nil {
+		payload.IncludeOnlySites = &p.IncludeOnlySites
+	}
+	return json.Marshal(payload)
 }
 
 // BowtiePolicySource pairs a stable identifier with the predicate that decides
@@ -43,9 +63,14 @@ type BowtiePredicate struct {
 	Device            string
 	InUserGroup       string
 	InDeviceGroup     string
+	Cidr              string
 	And               []BowtiePolicySource
 	Or                []BowtiePolicySource
 	Nor               []BowtiePolicySource
+	// Unsupported names a variant this provider does not know. Policies arrive
+	// in one document with resources and resource groups, so failing to parse
+	// one here would break every read of all three.
+	Unsupported string
 }
 
 const (
@@ -55,6 +80,7 @@ const (
 	predicateDevice            = "Device"
 	predicateInUserGroup       = "InUserGroup"
 	predicateInDeviceGroup     = "InDeviceGroup"
+	predicateCidr              = "Cidr"
 	predicateAnd               = "And"
 	predicateOr                = "Or"
 	predicateNor               = "Nor"
@@ -74,12 +100,16 @@ func (p BowtiePredicate) MarshalJSON() ([]byte, error) {
 		return json.Marshal(map[string]string{predicateInUserGroup: p.InUserGroup})
 	case p.InDeviceGroup != "":
 		return json.Marshal(map[string]string{predicateInDeviceGroup: p.InDeviceGroup})
+	case p.Cidr != "":
+		return json.Marshal(map[string]string{predicateCidr: p.Cidr})
 	case p.And != nil:
 		return json.Marshal(map[string][]BowtiePolicySource{predicateAnd: p.And})
 	case p.Or != nil:
 		return json.Marshal(map[string][]BowtiePolicySource{predicateOr: p.Or})
 	case p.Nor != nil:
 		return json.Marshal(map[string][]BowtiePolicySource{predicateNor: p.Nor})
+	case p.Unsupported != "":
+		return nil, fmt.Errorf("policy source predicate %q is not supported", p.Unsupported)
 	default:
 		return nil, fmt.Errorf("policy source predicate has no variant set")
 	}
@@ -95,7 +125,7 @@ func (p *BowtiePredicate) UnmarshalJSON(data []byte) error {
 		case predicateAuthenticatedUser:
 			p.AuthenticatedUser = true
 		default:
-			return fmt.Errorf("unknown string predicate %q", tag)
+			p.Unsupported = tag
 		}
 		return nil
 	}
@@ -119,6 +149,8 @@ func (p *BowtiePredicate) UnmarshalJSON(data []byte) error {
 			return json.Unmarshal(raw, &p.InUserGroup)
 		case predicateInDeviceGroup:
 			return json.Unmarshal(raw, &p.InDeviceGroup)
+		case predicateCidr:
+			return json.Unmarshal(raw, &p.Cidr)
 		case predicateAnd:
 			return json.Unmarshal(raw, &p.And)
 		case predicateOr:
@@ -126,11 +158,40 @@ func (p *BowtiePredicate) UnmarshalJSON(data []byte) error {
 		case predicateNor:
 			return json.Unmarshal(raw, &p.Nor)
 		default:
-			return fmt.Errorf("unknown predicate variant %q", variant)
+			p.Unsupported = variant
 		}
 	}
 
 	return nil
+}
+
+// CreatePolicy writes a new policy. Without an explicit order the policy goes
+// after every existing one.
+func (c *Client) CreatePolicy(policy BowtiePolicy) (BowtiePolicy, error) {
+	if policy.Order != nil {
+		return c.UpsertPolicy(policy)
+	}
+
+	c.policyOrder.Lock()
+	defer c.policyOrder.Unlock()
+
+	existing, err := c.GetPoliciesAndResources()
+	if err != nil {
+		return BowtiePolicy{}, err
+	}
+
+	next := int64(0)
+	for _, other := range existing.Policies {
+		if other.Order != nil && *other.Order >= next {
+			next = *other.Order + 1
+		}
+	}
+	if next > math.MaxUint32 {
+		return BowtiePolicy{}, fmt.Errorf("no order is left after the last policy; set order explicitly")
+	}
+	policy.Order = &next
+
+	return c.UpsertPolicy(policy)
 }
 
 // UpsertPolicy creates or replaces a policy. The server assigns an order when

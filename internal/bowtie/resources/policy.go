@@ -13,6 +13,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/setplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
@@ -28,12 +29,13 @@ type policyResource struct {
 }
 
 type policyResourceModel struct {
-	ID     types.String      `tfsdk:"id"`
-	Source policySourceModel `tfsdk:"source"`
-	Dest   types.String      `tfsdk:"dest"`
-	Action types.String      `tfsdk:"action"`
-	Status types.String      `tfsdk:"status"`
-	Order  types.Int64       `tfsdk:"order"`
+	ID               types.String      `tfsdk:"id"`
+	Source           policySourceModel `tfsdk:"source"`
+	Dest             types.String      `tfsdk:"dest"`
+	Action           types.String      `tfsdk:"action"`
+	Status           types.String      `tfsdk:"status"`
+	Order            types.Int64       `tfsdk:"order"`
+	IncludeOnlySites types.Set         `tfsdk:"include_only_sites"`
 }
 
 // maxSourceNestingDepth bounds how deeply and/or/nor groups may nest. The
@@ -55,6 +57,7 @@ type policySourceModel struct {
 	Device            types.String          `tfsdk:"device"`
 	UserGroup         types.String          `tfsdk:"user_group"`
 	DeviceGroup       types.String          `tfsdk:"device_group"`
+	Cidr              types.String          `tfsdk:"cidr"`
 	And               []policyOperandModel1 `tfsdk:"and"`
 	Or                []policyOperandModel1 `tfsdk:"or"`
 	Nor               []policyOperandModel1 `tfsdk:"nor"`
@@ -74,6 +77,7 @@ type policyOperandModel1 struct {
 	Device            types.String          `tfsdk:"device"`
 	UserGroup         types.String          `tfsdk:"user_group"`
 	DeviceGroup       types.String          `tfsdk:"device_group"`
+	Cidr              types.String          `tfsdk:"cidr"`
 	And               []policyOperandModel2 `tfsdk:"and"`
 	Or                []policyOperandModel2 `tfsdk:"or"`
 	Nor               []policyOperandModel2 `tfsdk:"nor"`
@@ -86,6 +90,7 @@ type policyOperandModel2 struct {
 	Device            types.String          `tfsdk:"device"`
 	UserGroup         types.String          `tfsdk:"user_group"`
 	DeviceGroup       types.String          `tfsdk:"device_group"`
+	Cidr              types.String          `tfsdk:"cidr"`
 	And               []policyOperandModel3 `tfsdk:"and"`
 	Or                []policyOperandModel3 `tfsdk:"or"`
 	Nor               []policyOperandModel3 `tfsdk:"nor"`
@@ -98,6 +103,7 @@ type policyOperandModel3 struct {
 	Device            types.String `tfsdk:"device"`
 	UserGroup         types.String `tfsdk:"user_group"`
 	DeviceGroup       types.String `tfsdk:"device_group"`
+	Cidr              types.String `tfsdk:"cidr"`
 }
 
 // matcherFields bundles the scalar matchers shared by every nesting level so the
@@ -109,22 +115,23 @@ type matcherFields struct {
 	device            types.String
 	userGroup         types.String
 	deviceGroup       types.String
+	cidr              types.String
 }
 
 func (s policySourceModel) matchers() matcherFields {
-	return matcherFields{s.Always, s.AuthenticatedUser, s.User, s.Device, s.UserGroup, s.DeviceGroup}
+	return matcherFields{s.Always, s.AuthenticatedUser, s.User, s.Device, s.UserGroup, s.DeviceGroup, s.Cidr}
 }
 
 func (o policyOperandModel1) matchers() matcherFields {
-	return matcherFields{o.Always, o.AuthenticatedUser, o.User, o.Device, o.UserGroup, o.DeviceGroup}
+	return matcherFields{o.Always, o.AuthenticatedUser, o.User, o.Device, o.UserGroup, o.DeviceGroup, o.Cidr}
 }
 
 func (o policyOperandModel2) matchers() matcherFields {
-	return matcherFields{o.Always, o.AuthenticatedUser, o.User, o.Device, o.UserGroup, o.DeviceGroup}
+	return matcherFields{o.Always, o.AuthenticatedUser, o.User, o.Device, o.UserGroup, o.DeviceGroup, o.Cidr}
 }
 
 func (o policyOperandModel3) matchers() matcherFields {
-	return matcherFields{o.Always, o.AuthenticatedUser, o.User, o.Device, o.UserGroup, o.DeviceGroup}
+	return matcherFields{o.Always, o.AuthenticatedUser, o.User, o.Device, o.UserGroup, o.DeviceGroup, o.Cidr}
 }
 
 func NewPolicyResource() resource.Resource {
@@ -162,6 +169,11 @@ func leafAttributes() map[string]schema.Attribute {
 		"device_group": schema.StringAttribute{
 			MarkdownDescription: "Match any device in the device group with this ID.",
 			Optional:            true,
+		},
+		"cidr": schema.StringAttribute{
+			MarkdownDescription: "Match traffic whose source address is in this IPv4 or IPv6 range. A bare address matches a single host.",
+			Optional:            true,
+			Validators:          []validator.String{sourceRangeValidator{}},
 		},
 	}
 }
@@ -213,7 +225,7 @@ Policies are evaluated in order, so set ` + "`order`" + ` explicitly when the re
 				},
 			},
 			"source": schema.SingleNestedAttribute{
-				MarkdownDescription: "The set of devices this policy applies to. Set exactly one of the leaf matchers (`always`, `authenticated_user`, `user`, `device`, `user_group`, `device_group`) or exactly one of the logic groups (`and`, `or`, `nor`).",
+				MarkdownDescription: "The set of devices this policy applies to. Set exactly one of the leaf matchers (`always`, `authenticated_user`, `user`, `device`, `user_group`, `device_group`, `cidr`) or exactly one of the logic groups (`and`, `or`, `nor`).",
 				Required:            true,
 				Attributes:          sourceAttributes,
 			},
@@ -238,11 +250,20 @@ Policies are evaluated in order, so set ` + "`order`" + ` explicitly when the re
 				},
 			},
 			"order": schema.Int64Attribute{
-				MarkdownDescription: "Evaluation order of the policy. When omitted, the Controller appends the policy to the end of the list.",
+				MarkdownDescription: "Evaluation order of the policy. When omitted, a new policy goes to the end of the list. Terraform creates policies in parallel, so the relative order of several new policies without an `order` is arbitrary.",
 				Optional:            true,
 				Computed:            true,
 				PlanModifiers: []planmodifier.Int64{
 					int64planmodifier.UseStateForUnknown(),
+				},
+			},
+			"include_only_sites": schema.SetAttribute{
+				MarkdownDescription: "Site IDs this policy applies in. When omitted, the sites already set on the policy are kept and a new policy applies in every site. Set to `[]` to remove the limit.",
+				ElementType:         types.StringType,
+				Optional:            true,
+				Computed:            true,
+				PlanModifiers: []planmodifier.Set{
+					setplanmodifier.UseStateForUnknown(),
 				},
 			},
 		},
@@ -273,11 +294,30 @@ func (p *policyResource) Create(ctx context.Context, req resource.CreateRequest,
 		return
 	}
 
-	p.upsert(ctx, &plan, &resp.Diagnostics)
-	if resp.Diagnostics.HasError() {
+	plan.ID = types.StringValue(uuid.NewString())
+	plan.Source.ID = types.StringValue(uuid.NewString())
+
+	policy, ok := plan.toClient(ctx, &resp.Diagnostics)
+	if !ok {
 		return
 	}
 
+	saved, err := p.client.CreatePolicy(policy)
+	if err != nil {
+		resp.Diagnostics.AddError("Failed to write policy", "Unexpected error writing policy "+plan.ID.ValueString()+": "+err.Error())
+		return
+	}
+
+	if ignoredSites(policy, saved) {
+		detail := "The Controller ignored include_only_sites, so the policy would have applied in every site. It was deleted again. Upgrade the Controller to use include_only_sites."
+		if err := p.client.DeletePolicy(policy.ID); err != nil {
+			detail = "The Controller ignored include_only_sites, so policy " + policy.ID + " applies in every site, and deleting it again failed: " + err.Error()
+		}
+		resp.Diagnostics.AddAttributeError(path.Root("include_only_sites"), "Site limit not supported", detail)
+		return
+	}
+
+	plan.applySaved(ctx, saved, &resp.Diagnostics)
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
 
@@ -311,7 +351,7 @@ func (p *policyResource) Read(ctx context.Context, req resource.ReadRequest, res
 		return
 	}
 
-	model, err := policyToModel(policy)
+	model, err := policyToModel(ctx, policy)
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Unsupported policy shape",
@@ -325,16 +365,50 @@ func (p *policyResource) Read(ctx context.Context, req resource.ReadRequest, res
 
 func (p *policyResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var plan policyResourceModel
+	var configSites types.Set
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("include_only_sites"), &configSites)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
-	p.upsert(ctx, &plan, &resp.Diagnostics)
-	if resp.Diagnostics.HasError() {
+	current, err := p.client.GetPolicy(plan.ID.ValueString())
+	if err != nil {
+		resp.Diagnostics.AddError("Failed to read policy before update", "Unexpected error reading policy "+plan.ID.ValueString()+": "+err.Error())
 		return
 	}
 
+	var unmanaged unmanagedFields
+	currentSites := setFromStrings(ctx, current.IncludeOnlySites, &resp.Diagnostics)
+	plan.IncludeOnlySites = keepUnmanaged(&unmanaged, "include_only_sites", configSites, plan.IncludeOnlySites, currentSites)
+	unmanaged.report("Policy "+plan.ID.ValueString(), &resp.Diagnostics)
+
+	policy, ok := plan.toClient(ctx, &resp.Diagnostics)
+	if !ok {
+		return
+	}
+	if policy.Order == nil {
+		policy.Order = current.Order
+	}
+
+	// An older Controller has no site limit to report back, and would apply the
+	// policy everywhere.
+	if len(policy.IncludeOnlySites) > 0 && current.IncludeOnlySites == nil {
+		resp.Diagnostics.AddAttributeError(
+			path.Root("include_only_sites"),
+			"Site limit not supported",
+			"This Controller does not support include_only_sites on policies. Nothing was changed. Upgrade the Controller to use it.",
+		)
+		return
+	}
+
+	saved, err := p.client.UpsertPolicy(policy)
+	if err != nil {
+		resp.Diagnostics.AddError("Failed to write policy", "Unexpected error writing policy "+plan.ID.ValueString()+": "+err.Error())
+		return
+	}
+
+	plan.applySaved(ctx, saved, &resp.Diagnostics)
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
 
@@ -357,55 +431,56 @@ func (p *policyResource) ImportState(ctx context.Context, req resource.ImportSta
 	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
 }
 
-// upsert translates the plan into an API call and writes the server-assigned
-// fields (id, source id, order, status) back into the plan in place.
-func (p *policyResource) upsert(ctx context.Context, plan *policyResourceModel, diags *diag.Diagnostics) {
-	predicate, err := plan.Source.toPredicate()
+// toClient builds the policy to send. It reports false after adding a
+// diagnostic when the plan cannot be expressed as a policy.
+func (m policyResourceModel) toClient(ctx context.Context, diags *diag.Diagnostics) (client.BowtiePolicy, bool) {
+	predicate, err := m.Source.toPredicate()
 	if err != nil {
 		diags.AddAttributeError(path.Root("source"), "Invalid policy source", err.Error())
-		return
-	}
-
-	if plan.ID.ValueString() == "" {
-		plan.ID = types.StringValue(uuid.NewString())
-	}
-	if plan.Source.ID.ValueString() == "" {
-		plan.Source.ID = types.StringValue(uuid.NewString())
+		return client.BowtiePolicy{}, false
 	}
 
 	policy := client.BowtiePolicy{
-		ID: plan.ID.ValueString(),
+		ID: m.ID.ValueString(),
 		Source: client.BowtiePolicySource{
-			ID:        plan.Source.ID.ValueString(),
+			ID:        m.Source.ID.ValueString(),
 			Predicate: predicate,
 		},
-		Dest:   plan.Dest.ValueString(),
-		Action: plan.Action.ValueString(),
-		Status: plan.Status.ValueString(),
+		Dest:             m.Dest.ValueString(),
+		Action:           m.Action.ValueString(),
+		Status:           m.Status.ValueString(),
+		IncludeOnlySites: setToStrings(ctx, m.IncludeOnlySites, diags),
 	}
-	if !plan.Order.IsUnknown() && !plan.Order.IsNull() {
-		order := plan.Order.ValueInt64()
+	if isSetInt(m.Order) {
+		order := m.Order.ValueInt64()
 		policy.Order = &order
 	}
+	return policy, !diags.HasError()
+}
 
-	saved, err := p.client.UpsertPolicy(policy)
-	if err != nil {
-		diags.AddError("Failed to write policy", "Unexpected error writing policy "+plan.ID.ValueString()+": "+err.Error())
-		return
-	}
-
+// applySaved fills in the attributes the Controller decided.
+func (m *policyResourceModel) applySaved(ctx context.Context, saved client.BowtiePolicy, diags *diag.Diagnostics) {
 	if saved.Order != nil {
-		plan.Order = types.Int64Value(*saved.Order)
-	} else if plan.Order.IsUnknown() {
+		m.Order = types.Int64Value(*saved.Order)
+	} else if m.Order.IsUnknown() {
 		// The Controller always assigns an order, but guard against a response
 		// that omits it: leaving order unknown would make Terraform reject the
 		// apply with "inconsistent result". A null is a known value the schema
 		// accepts, and the next refresh reconciles it from the server.
-		plan.Order = types.Int64Null()
+		m.Order = types.Int64Null()
 	}
 	if saved.Status != "" {
-		plan.Status = types.StringValue(saved.Status)
+		m.Status = types.StringValue(saved.Status)
 	}
+	if m.IncludeOnlySites.IsUnknown() {
+		m.IncludeOnlySites = setFromStrings(ctx, saved.IncludeOnlySites, diags)
+	}
+}
+
+// ignoredSites reports whether a Controller that predates site limits saved a
+// policy without the limit it was given.
+func ignoredSites(sent, saved client.BowtiePolicy) bool {
+	return len(sent.IncludeOnlySites) > 0 && len(saved.IncludeOnlySites) == 0
 }
 
 // toPredicate converts the scalar matchers into an API predicate, returning the
@@ -439,6 +514,10 @@ func (m matcherFields) toPredicate() (client.BowtiePredicate, int) {
 		predicate.InDeviceGroup = v
 		set++
 	}
+	if v := m.cidr.ValueString(); v != "" {
+		predicate.Cidr = v
+		set++
+	}
 
 	return predicate, set
 }
@@ -461,7 +540,7 @@ func assembleSource(m matcherFields, and, or, nor []client.BowtiePolicySource) (
 	}
 
 	if set == 0 {
-		return predicate, fmt.Errorf("a source must set one matcher (always, authenticated_user, user, device, user_group, device_group) or one of and/or/nor")
+		return predicate, fmt.Errorf("a source must set one matcher (always, authenticated_user, user, device, user_group, device_group, cidr) or one of and/or/nor")
 	}
 	if set > 1 {
 		return predicate, fmt.Errorf("a source must set exactly one matcher, but %d were configured", set)
@@ -545,7 +624,7 @@ func (o policyOperandModel3) toPredicate() (client.BowtiePredicate, error) {
 }
 
 // policyToModel maps a policy fetched from the API back into the resource model.
-func policyToModel(policy client.BowtiePolicy) (policyResourceModel, error) {
+func policyToModel(ctx context.Context, policy client.BowtiePolicy) (policyResourceModel, error) {
 	source, err := predicateToSource(policy.Source)
 	if err != nil {
 		return policyResourceModel{}, err
@@ -567,6 +646,11 @@ func policyToModel(policy client.BowtiePolicy) (policyResourceModel, error) {
 	if policy.Order != nil {
 		model.Order = types.Int64Value(*policy.Order)
 	}
+	var diags diag.Diagnostics
+	model.IncludeOnlySites = setFromStrings(ctx, policy.IncludeOnlySites, &diags)
+	if diags.HasError() {
+		return policyResourceModel{}, fmt.Errorf("reading include_only_sites: %s", diags[0].Detail())
+	}
 
 	return model, nil
 }
@@ -582,6 +666,7 @@ func scalarMatchers(predicate client.BowtiePredicate) (matcherFields, bool) {
 		device:            types.StringNull(),
 		userGroup:         types.StringNull(),
 		deviceGroup:       types.StringNull(),
+		cidr:              types.StringNull(),
 	}
 
 	switch {
@@ -597,6 +682,8 @@ func scalarMatchers(predicate client.BowtiePredicate) (matcherFields, bool) {
 		m.userGroup = types.StringValue(predicate.InUserGroup)
 	case predicate.InDeviceGroup != "":
 		m.deviceGroup = types.StringValue(predicate.InDeviceGroup)
+	case predicate.Cidr != "":
+		m.cidr = types.StringValue(predicate.Cidr)
 	default:
 		return m, false
 	}
@@ -629,6 +716,7 @@ func predicateToSource(source client.BowtiePolicySource) (policySourceModel, err
 		Device:            m.device,
 		UserGroup:         m.userGroup,
 		DeviceGroup:       m.deviceGroup,
+		Cidr:              m.cidr,
 	}
 
 	switch {
@@ -652,11 +740,18 @@ func predicateToSource(source client.BowtiePolicySource) (policySourceModel, err
 		model.Nor = operands
 	default:
 		if !scalar {
-			return model, fmt.Errorf("policy source has no recognized predicate")
+			return model, unrecognizedPredicate(source.Predicate)
 		}
 	}
 
 	return model, nil
+}
+
+func unrecognizedPredicate(predicate client.BowtiePredicate) error {
+	if predicate.Unsupported != "" {
+		return fmt.Errorf("policy source uses %q, which this provider version does not support; manage this policy outside Terraform or upgrade the provider", predicate.Unsupported)
+	}
+	return fmt.Errorf("policy source has no recognized predicate")
 }
 
 func operand1FromSource(source client.BowtiePolicySource) (policyOperandModel1, error) {
@@ -668,6 +763,7 @@ func operand1FromSource(source client.BowtiePolicySource) (policyOperandModel1, 
 		Device:            m.device,
 		UserGroup:         m.userGroup,
 		DeviceGroup:       m.deviceGroup,
+		Cidr:              m.cidr,
 	}
 
 	switch {
@@ -691,7 +787,7 @@ func operand1FromSource(source client.BowtiePolicySource) (policyOperandModel1, 
 		model.Nor = operands
 	default:
 		if !scalar {
-			return model, fmt.Errorf("policy source has no recognized predicate")
+			return model, unrecognizedPredicate(source.Predicate)
 		}
 	}
 
@@ -707,6 +803,7 @@ func operand2FromSource(source client.BowtiePolicySource) (policyOperandModel2, 
 		Device:            m.device,
 		UserGroup:         m.userGroup,
 		DeviceGroup:       m.deviceGroup,
+		Cidr:              m.cidr,
 	}
 
 	switch {
@@ -730,7 +827,7 @@ func operand2FromSource(source client.BowtiePolicySource) (policyOperandModel2, 
 		model.Nor = operands
 	default:
 		if !scalar {
-			return model, fmt.Errorf("policy source has no recognized predicate")
+			return model, unrecognizedPredicate(source.Predicate)
 		}
 	}
 
@@ -746,7 +843,7 @@ func operand3FromSource(source client.BowtiePolicySource) (policyOperandModel3, 
 		if source.Predicate.And != nil || source.Predicate.Or != nil || source.Predicate.Nor != nil {
 			return policyOperandModel3{}, fmt.Errorf("policy source nesting exceeds the maximum supported depth of %d; manage this policy outside Terraform", maxSourceNestingDepth)
 		}
-		return policyOperandModel3{}, fmt.Errorf("policy source has no recognized predicate")
+		return policyOperandModel3{}, unrecognizedPredicate(source.Predicate)
 	}
 
 	return policyOperandModel3{
@@ -756,5 +853,6 @@ func operand3FromSource(source client.BowtiePolicySource) (policyOperandModel3, 
 		Device:            m.device,
 		UserGroup:         m.userGroup,
 		DeviceGroup:       m.deviceGroup,
+		Cidr:              m.cidr,
 	}, nil
 }
