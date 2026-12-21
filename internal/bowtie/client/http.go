@@ -22,6 +22,9 @@ type Client struct {
 	hostURL   string
 	auth      AuthPayload
 	authCheck sync.Mutex
+	// policyOrder serializes policy creation. The Controller orders a new policy
+	// by counting the existing ones, so parallel creates would share an order.
+	policyOrder sync.Mutex
 }
 
 type AuthPayload struct {
@@ -144,8 +147,11 @@ func (c *Client) doRequest(req *http.Request) ([]byte, error) {
 		if len(snippet) > 4096 {
 			snippet = snippet[:4096] + "…[truncated]"
 		}
-		return nil, fmt.Errorf("HTTP %d %s (%s): %s",
-			res.StatusCode, http.StatusText(res.StatusCode), ct, strings.TrimSpace(snippet))
+		return nil, &APIError{
+			StatusCode: res.StatusCode,
+			message: fmt.Sprintf("HTTP %d %s (%s): %s",
+				res.StatusCode, http.StatusText(res.StatusCode), ct, strings.TrimSpace(snippet)),
+		}
 	}
 
 	return body, nil
@@ -179,7 +185,7 @@ func (c *Client) doJSONWithFallback(method string, body []byte, out any, paths .
 		respBody, err := c.doRequest(req)
 		if err != nil {
 			lastErr = err
-			if strings.Contains(err.Error(), "HTTP 404") {
+			if IsNotFound(err) {
 				continue
 			}
 			return err
@@ -191,6 +197,29 @@ func (c *Client) doJSONWithFallback(method string, body []byte, out any, paths .
 		return nil
 	}
 	return lastErr
+}
+
+// postJSON POSTs payload to path, unmarshaling the response into out when it is
+// non-nil.
+func (c *Client) postJSON(path string, payload, out any) error {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	return c.doJSONWithFallback(http.MethodPost, body, out, path)
+}
+
+// delete removes the object at path. An object that is already gone counts as
+// deleted, so that destroying a resource removed outside Terraform succeeds.
+func (c *Client) delete(path string) error {
+	req, err := http.NewRequest(http.MethodDelete, c.getHostURL(path), nil)
+	if err != nil {
+		return err
+	}
+	if _, err = c.doRequest(req); IsNotFound(err) {
+		return nil
+	}
+	return err
 }
 
 // getListJSON GETs the first of the supplied paths that does not 404.

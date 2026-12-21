@@ -151,7 +151,7 @@ func (c *Client) GetPolicy(id string) (BowtiePolicy, error) {
 
 	policy, ok := policyInfo.Policies[id]
 	if !ok {
-		return BowtiePolicy{}, fmt.Errorf("policy not found")
+		return BowtiePolicy{}, fmt.Errorf("policy %w", ErrNotFound)
 	}
 
 	return policy, nil
@@ -176,23 +176,11 @@ func (c *Client) GetResources() (map[string]BowtieResource, error) {
 }
 
 func (c *Client) DeletePolicy(id string) error {
-	req, err := http.NewRequest(http.MethodDelete, c.getHostURL(fmt.Sprintf("/policy/%s", id)), nil)
-	if err != nil {
-		return err
-	}
-
-	_, err = c.doRequest(req)
-	return err
+	return c.delete(fmt.Sprintf("/policy/%s", id))
 }
 
 func (c *Client) DeleteResource(id string) error {
-	req, err := http.NewRequest(http.MethodDelete, c.getHostURL(fmt.Sprintf("/policy/resource/%s", id)), nil)
-	if err != nil {
-		return err
-	}
-
-	_, err = c.doRequest(req)
-	return err
+	return c.delete(fmt.Sprintf("/policy/resource/%s", id))
 }
 
 func (c *Client) UpsertResourceGroup(id, name string, resources, resource_groups []string) error {
@@ -218,11 +206,5 @@ func (c *Client) UpsertResourceGroup(id, name string, resources, resource_groups
 }
 
 func (c *Client) DeleteResourceGroup(id string) error {
-	req, err := http.NewRequest(http.MethodDelete, c.getHostURL(fmt.Sprintf("/policy/resource_group/%s", id)), nil)
-	if err != nil {
-		return err
-	}
-
-	_, err = c.doRequest(req)
-	return err
+	return c.delete(fmt.Sprintf("/policy/resource_group/%s", id))
 }

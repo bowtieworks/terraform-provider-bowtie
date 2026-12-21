@@ -63,11 +63,5 @@ func (c *Client) UpsertRouteExclusion(exclusion BowtieRouteExclusion) (BowtieRou
 }
 
 func (c *Client) DeleteRouteExclusion(id string) error {
-	req, err := http.NewRequest(http.MethodDelete, c.getHostURL(fmt.Sprintf("/route_exclusion/%s", id)), nil)
-	if err != nil {
-		return err
-	}
-
-	_, err = c.doRequest(req)
-	return err
+	return c.delete(fmt.Sprintf("/route_exclusion/%s", id))
 }

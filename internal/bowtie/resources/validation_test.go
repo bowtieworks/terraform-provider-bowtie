@@ -147,20 +147,6 @@ func TestTaggedValueToStateDropsStaleValueForNoValueVariant(t *testing.T) {
 	}
 }
 
-func TestIsNotFoundError(t *testing.T) {
-	for _, msg := range []string{"HTTP 404 Not Found: missing", "ipv6 range not found: id"} {
-		if !isNotFoundError(errString(msg)) {
-			t.Fatalf("expected %q to be treated as not found", msg)
-		}
-	}
-}
-
 func stringPointer(s string) *string {
 	return &s
-}
-
-type errString string
-
-func (e errString) Error() string {
-	return string(e)
 }

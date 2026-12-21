@@ -128,11 +128,5 @@ func (c *Client) RemoveCollectionMembers(collectionID string, memberIDs []string
 }
 
 func (c *Client) DeleteCollection(id string) error {
-	req, err := http.NewRequest(http.MethodDelete, c.getHostURL(fmt.Sprintf("/collection/%s", id)), nil)
-	if err != nil {
-		return err
-	}
-
-	_, err = c.doRequest(req)
-	return err
+	return c.delete(fmt.Sprintf("/collection/%s", id))
 }

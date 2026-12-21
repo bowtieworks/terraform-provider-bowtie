@@ -25,6 +25,9 @@ type OrgIPv6Range struct {
 	ID                      string `json:"id,omitempty"`
 	Range                   string `json:"range,omitempty"`
 	AssignAddressesFromHere bool   `json:"assign_addresses_from_here"`
+	// SiteStrategies is carried through unchanged for the same reason as on the
+	// IPv4 ranges.
+	SiteStrategies json.RawMessage `json:"site_strategies,omitempty"`
 }
 
 func (c *Client) UpsertIPv4Range(r *OrgIPv4Range) (*OrgIPv4Range, error) {
@@ -58,12 +61,7 @@ func (c *Client) GetIPv4Range(id string) (*OrgIPv4Range, error) {
 func (c *Client) DeleteIPv4Range(id string) error {
 	// cascade=true so destroy succeeds even when devices hold allocations from
 	// the range; without it the Controller rejects the delete with a 400.
-	req, err := http.NewRequest(http.MethodDelete, c.getHostURL(fmt.Sprintf("/organization/ipv4/%s?cascade=true", id)), nil)
-	if err != nil {
-		return err
-	}
-	_, err = c.doRequest(req)
-	return err
+	return c.delete(fmt.Sprintf("/organization/ipv4/%s?cascade=true", id))
 }
 
 func (c *Client) UpsertIPv6Range(r *OrgIPv6Range) (*OrgIPv6Range, error) {
@@ -106,14 +104,9 @@ func (c *Client) GetIPv6Range(id string) (*OrgIPv6Range, error) {
 			return &ranges[i], nil
 		}
 	}
-	return nil, fmt.Errorf("ipv6 range not found: %s", id)
+	return nil, fmt.Errorf("ipv6 range %w: %s", ErrNotFound, id)
 }
 
 func (c *Client) DeleteIPv6Range(id string) error {
-	req, err := http.NewRequest(http.MethodDelete, c.getHostURL(fmt.Sprintf("/organization/ipv6/%s?cascade=true", id)), nil)
-	if err != nil {
-		return err
-	}
-	_, err = c.doRequest(req)
-	return err
+	return c.delete(fmt.Sprintf("/organization/ipv6/%s?cascade=true", id))
 }
