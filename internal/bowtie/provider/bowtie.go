@@ -233,5 +233,8 @@ func (b *BowtieProvider) DataSources(_ context.Context) []func() datasource.Data
 		data_sources.NewDeviceGroupDataSource,
 		data_sources.NewCollectionDataSource,
 		data_sources.NewDeviceDataSource,
+		data_sources.NewDevicesDataSource,
+		data_sources.NewSiteDataSource,
+		data_sources.NewControllerDataSource,
 	}
 }
