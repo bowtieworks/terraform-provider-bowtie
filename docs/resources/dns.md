@@ -38,13 +38,16 @@ resource "bowtie_dns" "example" {
 ### Optional
 
 - `excludes` (Attributes List) Names under this domain to exclude from resolution. (see [below for nested schema](#nestedatt--excludes))
-- `include_only_sites` (List of String) Limit name resolution for this domain only to these sites.
+- `include_only_sites` (List of String) Limit name resolution for this domain only to these site IDs. When omitted, the sites already set on the Controller are kept. Set to `[]` to remove the limit.
 - `is_counted` (Boolean) Whether to only log metrics for this domain and not all requests.
-- `is_dns64` (Boolean) Whether to resolve names using DNS64.
-- `is_drop_a` (Boolean) Whether to drop A record responses from requests for this domain.
-- `is_drop_all` (Boolean) Whether all record responses for this domain should be dropped.
+- `is_dns64` (Boolean) Whether to resolve names using DNS64. Use `strategy_dns64` for finer control.
+- `is_drop_a` (Boolean) Whether to drop A record responses from requests for this domain. Current Controllers always drop them, whatever this is set to.
+- `is_drop_all` (Boolean) Whether all record responses for this domain should be dropped. Use `strategy_resolver` for finer control.
 - `is_log` (Boolean) Whether to log all requests for names in this domain.
 - `is_search_domain` (Boolean) Whether this domain should be treated as a search domain.
+- `search_domain_order` (Number) The position of this domain among the search domains, lowest first. When omitted, the value set on the Controller is kept.
+- `strategy_dns64` (String) When to translate IPv4 answers with DNS64: `preferred`, `fallback` (only when there is no IPv6 answer), or `never`. When omitted, it follows `is_dns64` and keeps a matching strategy set on the Controller.
+- `strategy_resolver` (String) How answers from these servers combine with public DNS: `overlay`, `exclusive`, or `drop`. When omitted, it follows `is_drop_all` and keeps a matching strategy set on the Controller.
 
 ### Read-Only
 

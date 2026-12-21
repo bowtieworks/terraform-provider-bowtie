@@ -50,8 +50,9 @@ resource "bowtie_user" "disabled" {
 - `authz_devices` (Boolean) Grants the user access to the Devices UI and API.
 - `authz_policies` (Boolean) Grants the user access to the Policies UI and API.
 - `authz_users` (Boolean) Grants the user access to the Users UI and API.
+- `device_limit` (Number) How many devices the user may have. Set to `-1` to use the organization default. When omitted, the limit set on the Controller is kept.
 - `enabled` (Boolean) Configures if the user is `Active` or `Disabled`.
-- `role` (String) What role the user is assigned. Value must be one of `Ownder`, `User`, `FullAdministrator`, or `LimitedAdministrator`.
+- `role` (String) What role the user is assigned. Value must be one of `Owner`, `User`, `FullAdministrator`, or `LimitedAdministrator`.
 
 ### Read-Only
 

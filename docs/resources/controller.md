@@ -67,6 +67,10 @@ resource "bowtie_controller" "east" {
 - `can_use_public_https` (Boolean) Whether this Controller may serve public HTTPS.
 - `can_use_vanity_domain` (Boolean) Whether this Controller may use a vanity domain.
 - `clear_overrides` (Set of String) Per-Controller overrides to clear on update. Supported values are `version_strategy_splay`, `version_include_prereleases`, `version_minimum_age`, `ssh_listener`, and `web_filter_trusted_proxy_collection`. Use `version_strategy_type = "org-default"` to make the Controller inherit the organization update strategy.
+- `dns_additional_addresses` (List of String) Extra IP addresses on which this Controller answers DNS queries. Set to `[]` for none.
+- `dns_fallback_servers` (List of String) IP addresses of DNS servers this Controller uses when its own upstream servers do not answer. Set to `[]` for none.
+- `dns_listen_all` (Boolean) Whether this Controller answers DNS queries on all of its addresses.
+- `dns_upstream_choice_strategy` (String) How this Controller picks among upstream DNS servers: `fixed` (in order) or `adaptive` (prefer the fastest).
 - `persistent_keepalive` (Number) Keepalive interval, in seconds, advertised to peers.
 - `public_address` (String) The publicly reachable address clients and other Controllers use to reach this Controller.
 - `site_id` (String) The site this Controller belongs to.
