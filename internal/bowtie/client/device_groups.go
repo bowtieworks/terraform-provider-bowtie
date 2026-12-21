@@ -32,6 +32,48 @@ func (c *Client) GetDeviceGroups() (map[string]BowtieDeviceGroup, error) {
 	return groups, nil
 }
 
+type deviceGroupMembers struct {
+	GroupID string   `json:"group_id"`
+	Devices []string `json:"device_id"`
+}
+
+// deviceGroupBatch bounds one membership request. The Controller commits each
+// device separately, so a large group would outlast the client's timeout.
+const deviceGroupBatch = 25
+
+// ListDevicesInGroup returns the IDs of a group's members. The Controller does
+// not drop deleted devices from groups, so some may no longer exist.
+func (c *Client) ListDevicesInGroup(groupID string) ([]string, error) {
+	var group struct {
+		Devices []string `json:"devices"`
+	}
+	if err := c.getListJSON(&group, fmt.Sprintf("/device_group/%s/list", groupID)); err != nil {
+		return nil, err
+	}
+	return group.Devices, nil
+}
+
+func (c *Client) AddDevicesToGroup(groupID string, devices []string) error {
+	return c.changeDeviceGroup("/device_group/adddevices", groupID, devices)
+}
+
+func (c *Client) RemoveDevicesFromGroup(groupID string, devices []string) error {
+	return c.changeDeviceGroup("/device_group/removedevices", groupID, devices)
+}
+
+func (c *Client) changeDeviceGroup(path, groupID string, devices []string) error {
+	for start := 0; start < len(devices); start += deviceGroupBatch {
+		end := start + deviceGroupBatch
+		if end > len(devices) {
+			end = len(devices)
+		}
+		if err := c.postJSON(path, deviceGroupMembers{GroupID: groupID, Devices: devices[start:end]}, nil); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (c *Client) UpsertDeviceGroup(id, name string, description *string) error {
 	payload, err := json.Marshal(deviceGroupUpsert{
 		ID:          id,
@@ -52,11 +94,5 @@ func (c *Client) UpsertDeviceGroup(id, name string, description *string) error {
 }
 
 func (c *Client) DeleteDeviceGroup(id string) error {
-	req, err := http.NewRequest(http.MethodDelete, c.getHostURL(fmt.Sprintf("/device_group/%s", id)), nil)
-	if err != nil {
-		return err
-	}
-
-	_, err = c.doRequest(req)
-	return err
+	return c.delete(fmt.Sprintf("/device_group/%s", id))
 }
