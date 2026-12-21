@@ -150,3 +150,24 @@ func TestTaggedValueToStateDropsStaleValueForNoValueVariant(t *testing.T) {
 func stringPointer(s string) *string {
 	return &s
 }
+
+func TestValidateTaggedValueAcceptsUnknownValue(t *testing.T) {
+	variants := map[string]bool{"specific": true}
+	for _, tt := range []struct {
+		name    string
+		kind    string
+		value   types.String
+		invalid bool
+	}{
+		{"unknown value", "specific", types.StringUnknown(), false},
+		{"missing value", "specific", types.StringNull(), true},
+		{"unexpected value", "manual", types.StringValue("x"), true},
+		{"possibly null value", "manual", types.StringUnknown(), false},
+	} {
+		var diags diag.Diagnostics
+		validateTaggedValue(types.StringValue(tt.kind), tt.value, path.Root("v"), "v", variants, &diags)
+		if diags.HasError() != tt.invalid {
+			t.Errorf("%s: invalid = %t, want %t", tt.name, diags.HasError(), tt.invalid)
+		}
+	}
+}

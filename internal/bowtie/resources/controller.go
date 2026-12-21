@@ -7,6 +7,7 @@ import (
 
 	"github.com/bowtieworks/terraform-provider-bowtie/internal/bowtie/client"
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
+	"github.com/hashicorp/terraform-plugin-framework-validators/listvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -14,6 +15,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
@@ -51,6 +53,10 @@ type controllerResourceModel struct {
 	TrackPolicyVerdictMetrics       types.Bool   `tfsdk:"track_policy_verdict_metrics"`
 	TrackPolicyVerdictLogs          types.Bool   `tfsdk:"track_policy_verdict_logs"`
 	AllowTemporaryConsoleUsers      types.Bool   `tfsdk:"allow_temporary_console_users"`
+	DNSUpstreamChoiceStrategy       types.String `tfsdk:"dns_upstream_choice_strategy"`
+	DNSFallbackServers              types.List   `tfsdk:"dns_fallback_servers"`
+	DNSAdditionalAddresses          types.List   `tfsdk:"dns_additional_addresses"`
+	DNSListenAll                    types.Bool   `tfsdk:"dns_listen_all"`
 	PublicKey                       types.String `tfsdk:"public_key"`
 	HTTPSEndpoint                   types.String `tfsdk:"https_endpoint"`
 	CurrentVersion                  types.String `tfsdk:"current_version"`
@@ -248,6 +254,35 @@ it in ` + "`clear_overrides`" + `.
 				MarkdownDescription: "Whether temporary console users may be created on this Controller.",
 				PlanModifiers:       []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()},
 			},
+			"dns_upstream_choice_strategy": schema.StringAttribute{
+				Optional:            true,
+				Computed:            true,
+				MarkdownDescription: "How this Controller picks among upstream DNS servers: `fixed` (in order) or `adaptive` (prefer the fastest).",
+				Validators:          []validator.String{stringvalidator.OneOf("fixed", "adaptive")},
+				PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
+			},
+			"dns_fallback_servers": schema.ListAttribute{
+				Optional:            true,
+				Computed:            true,
+				ElementType:         types.StringType,
+				MarkdownDescription: "IP addresses of DNS servers this Controller uses when its own upstream servers do not answer. Set to `[]` for none.",
+				Validators:          []validator.List{listvalidator.ValueStringsAre(canonicalIPValidator{})},
+				PlanModifiers:       []planmodifier.List{listplanmodifier.UseStateForUnknown()},
+			},
+			"dns_additional_addresses": schema.ListAttribute{
+				Optional:            true,
+				Computed:            true,
+				ElementType:         types.StringType,
+				MarkdownDescription: "Extra IP addresses on which this Controller answers DNS queries. Set to `[]` for none.",
+				Validators:          []validator.List{listvalidator.ValueStringsAre(canonicalIPValidator{})},
+				PlanModifiers:       []planmodifier.List{listplanmodifier.UseStateForUnknown()},
+			},
+			"dns_listen_all": schema.BoolAttribute{
+				Optional:            true,
+				Computed:            true,
+				MarkdownDescription: "Whether this Controller answers DNS queries on all of its addresses.",
+				PlanModifiers:       []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()},
+			},
 			"public_key": schema.StringAttribute{
 				Computed:            true,
 				MarkdownDescription: "The Controller's VPN public key.",
@@ -305,7 +340,7 @@ func (r *controllerResource) Read(ctx context.Context, req resource.ReadRequest,
 		return
 	}
 
-	r.mapToState(controller, &state)
+	r.mapToState(ctx, controller, &state, &resp.Diagnostics)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
 
@@ -394,6 +429,30 @@ func (r *controllerResource) Update(ctx context.Context, req resource.UpdateRequ
 		current.AllowTemporaryConsoleUsers = plan.AllowTemporaryConsoleUsers.ValueBool()
 	}
 
+	dnsConfigured := isSet(plan.DNSUpstreamChoiceStrategy) || isSetBool(plan.DNSListenAll) || !(plan.DNSFallbackServers.IsNull() || plan.DNSFallbackServers.IsUnknown()) || !(plan.DNSAdditionalAddresses.IsNull() || plan.DNSAdditionalAddresses.IsUnknown())
+	if dnsConfigured && current.DNSListenAll == nil {
+		resp.Diagnostics.AddError(
+			"Controller DNS settings not supported",
+			"This Controller does not support the dns_ settings. Nothing was changed. Upgrade the Controller to use them.",
+		)
+		return
+	}
+	if isSet(plan.DNSUpstreamChoiceStrategy) {
+		current.DNSUpstreamChoiceStrategy = optionalString(plan.DNSUpstreamChoiceStrategy)
+	}
+	if !plan.DNSFallbackServers.IsNull() && !plan.DNSFallbackServers.IsUnknown() {
+		v := listToStrings(ctx, plan.DNSFallbackServers, &resp.Diagnostics)
+		current.DNSFallbackServers = &v
+	}
+	if !plan.DNSAdditionalAddresses.IsNull() && !plan.DNSAdditionalAddresses.IsUnknown() {
+		v := listToStrings(ctx, plan.DNSAdditionalAddresses, &resp.Diagnostics)
+		current.DNSAdditionalAddresses = &v
+	}
+	if isSetBool(plan.DNSListenAll) {
+		v := plan.DNSListenAll.ValueBool()
+		current.DNSListenAll = &v
+	}
+
 	clearOverrides := stringSetToMap(ctx, plan.ClearOverrides, path.Root("clear_overrides"), controllerClearableOverrides, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
 		return
@@ -420,7 +479,7 @@ func (r *controllerResource) Update(ctx context.Context, req resource.UpdateRequ
 		return
 	}
 
-	r.mapToState(updated, &plan)
+	r.mapToState(ctx, updated, &plan, &resp.Diagnostics)
 	plan.LastUpdated = types.StringValue(time.Now().Format(time.RFC850))
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
@@ -472,7 +531,7 @@ func (r *controllerResource) ValidateConfig(ctx context.Context, req resource.Va
 }
 
 // mapToState copies the server representation into the Terraform model.
-func (r *controllerResource) mapToState(c *client.ControllerSettings, state *controllerResourceModel) {
+func (r *controllerResource) mapToState(ctx context.Context, c *client.ControllerSettings, state *controllerResourceModel, diags *diag.Diagnostics) {
 	state.ID = types.StringValue(c.ID)
 	state.SiteID = stringFromPtr(c.SiteID)
 	state.PublicAddress = types.StringValue(c.PublicAddress)
@@ -496,6 +555,10 @@ func (r *controllerResource) mapToState(c *client.ControllerSettings, state *con
 	state.TrackPolicyVerdictMetrics = boolFromPtr(c.TrackPolicyVerdictMetrics)
 	state.TrackPolicyVerdictLogs = boolFromPtr(c.TrackPolicyVerdictLogs)
 	state.AllowTemporaryConsoleUsers = types.BoolValue(c.AllowTemporaryConsoleUsers)
+	state.DNSUpstreamChoiceStrategy = stringFromPtr(c.DNSUpstreamChoiceStrategy)
+	state.DNSFallbackServers = listFromPtr(ctx, c.DNSFallbackServers, diags)
+	state.DNSAdditionalAddresses = listFromPtr(ctx, c.DNSAdditionalAddresses, diags)
+	state.DNSListenAll = boolFromPtr(c.DNSListenAll)
 	state.PublicKey = types.StringValue(c.PublicKey)
 	state.HTTPSEndpoint = types.StringValue(c.HTTPSEndpoint)
 	state.CurrentVersion = stringFromPtr(c.CurrentVersion)
@@ -534,15 +597,24 @@ func validateTaggedValue(typeAttr, valueAttr types.String, valuePath path.Path, 
 		return
 	}
 	needs := requiresValue[typeAttr.ValueString()]
-	hasValue := !valueAttr.IsNull() && !valueAttr.IsUnknown()
-	if needs && !hasValue {
+	if needs && valueAttr.IsNull() {
 		diags.AddAttributeError(valuePath, "Missing "+name+"_value",
 			fmt.Sprintf("%s_type = %q requires %s_value to be set.", name, typeAttr.ValueString(), name))
 	}
-	if !needs && hasValue {
+	if !needs && isSet(valueAttr) {
 		diags.AddAttributeError(valuePath, "Unexpected "+name+"_value",
 			fmt.Sprintf("%s_value must not be set when %s_type = %q.", name, name, typeAttr.ValueString()))
 	}
+}
+
+// listFromPtr keeps an empty list apart from one that was not reported.
+func listFromPtr(ctx context.Context, p *[]string, diags *diag.Diagnostics) types.List {
+	if p == nil {
+		return types.ListNull(types.StringType)
+	}
+	list, d := types.ListValueFrom(ctx, types.StringType, *p)
+	diags.Append(d...)
+	return list
 }
 
 func stringFromPtr(p *string) types.String {
@@ -557,6 +629,13 @@ func boolFromPtr(p *bool) types.Bool {
 		return types.BoolNull()
 	}
 	return types.BoolValue(*p)
+}
+
+func int64FromPtr(p *int64) types.Int64 {
+	if p == nil {
+		return types.Int64Null()
+	}
+	return types.Int64Value(*p)
 }
 
 func int64FromIntPtr(p *int) types.Int64 {
