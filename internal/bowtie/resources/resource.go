@@ -16,6 +16,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
 )
 
 // Ensure provider defined types fully satisfy framework interfaces.
@@ -413,13 +414,20 @@ func (r *resourceResource) ImportState(ctx context.Context, req resource.ImportS
 }
 
 func (r *resourceResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
-	var config resourceResourceModel
-	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
-	if resp.Diagnostics.HasError() {
+	// Decode only the location, and only once it is known: a whole object that
+	// comes from a variable does not fit the pointer in the resource model.
+	var config types.Object
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("location"), &config)...)
+	if resp.Diagnostics.HasError() || config.IsUnknown() {
 		return
 	}
 
-	resp.Diagnostics.Append(validateResourceLocation(config.Location)...)
+	var location *resourceLocationModel
+	resp.Diagnostics.Append(config.As(ctx, &location, basetypes.ObjectAsOptions{UnhandledNullAsEmpty: false})...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	resp.Diagnostics.Append(validateResourceLocation(location)...)
 }
 
 func validateResourceLocation(location *resourceLocationModel) diag.Diagnostics {
@@ -429,13 +437,16 @@ func validateResourceLocation(location *resourceLocationModel) diag.Diagnostics 
 		return diags
 	}
 
-	set := 0
+	set, unknown := 0, 0
 	for _, value := range []types.String{location.IP, location.CIDR, location.DNS, location.Collection} {
 		if isSet(value) {
 			set++
 		}
+		if value.IsUnknown() {
+			unknown++
+		}
 	}
-	if set != 1 {
+	if set > 1 || (set == 0 && unknown == 0) {
 		diags.AddAttributeError(
 			path.Root("location"),
 			"Invalid resource location",
