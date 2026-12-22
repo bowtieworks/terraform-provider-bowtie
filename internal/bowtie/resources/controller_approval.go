@@ -24,6 +24,10 @@ var enrollmentPoll = 5 * time.Second
 
 var _ resource.Resource = &controllerApprovalResource{}
 
+// unknownSite is what a Controller is listed under from its approval until it
+// has restarted as a member and reported its own site.
+const unknownSite = "00000000-0000-0000-0000-000000000000"
+
 type controllerApprovalResource struct {
 	client *client.Client
 }
@@ -100,7 +104,7 @@ Destroying this resource leaves the Controller in place unless ` + "`remove_on_d
 			},
 			"site_id": schema.StringAttribute{
 				Computed:            true,
-				MarkdownDescription: "The site the Controller belongs to.",
+				MarkdownDescription: "The site the Controller belongs to. Empty until the Controller has finished joining, which it does shortly after its approval.",
 			},
 			"public_address": schema.StringAttribute{
 				Computed:            true,
@@ -268,6 +272,9 @@ func (r *controllerApprovalResource) refresh(model *controllerApprovalResourceMo
 	model.ControllerID = types.StringValue(controller.ID)
 	model.DeviceID = types.StringValue(device.ID)
 	model.SiteID = stringFromPtr(controller.SiteID)
+	if model.SiteID.ValueString() == unknownSite {
+		model.SiteID = types.StringNull()
+	}
 	model.PublicAddress = types.StringValue(controller.PublicAddress)
 	return true, nil
 }

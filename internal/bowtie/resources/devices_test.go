@@ -192,7 +192,17 @@ func TestAccControllerApprovalWaitsForTheController(t *testing.T) {
 				resource.TestCheckResourceAttr("bowtie_controller_approval.c", "controller_id", "c2"),
 				resource.TestCheckResourceAttr("bowtie_controller_approval.c", "device_id", "device-c2"),
 				resource.TestCheckResourceAttr("bowtie_controller_approval.c", "public_address", "c2.example.com"),
+				resource.TestCheckNoResourceAttr("bowtie_controller_approval.c", "site_id"),
 			),
+		},
+		resource.TestStep{
+			PreConfig: func() {
+				f.Lock()
+				defer f.Unlock()
+				f.controllers["c2"]["site_id"] = "site"
+			},
+			Config: approveController("c2", `wait_for = "1m"`),
+			Check:  resource.TestCheckResourceAttr("bowtie_controller_approval.c", "site_id", "site"),
 		},
 	)
 }

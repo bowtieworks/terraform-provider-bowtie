@@ -208,7 +208,9 @@ func (f *fakeController) changeState(r *http.Request, reply func(int, any)) {
 			}
 			delete(f.waiting, wanted.ID)
 			if wanted.State == "accepted" {
-				f.join(fmt.Sprint(request["controller_id"]), wanted.ID)
+				id := fmt.Sprint(request["controller_id"])
+				f.join(id, wanted.ID)
+				f.controllers[id]["site_id"] = "00000000-0000-0000-0000-000000000000"
 			}
 		} else if device, exists := f.devices[wanted.ID]; exists {
 			device["state"] = wanted.State

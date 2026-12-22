@@ -49,4 +49,4 @@ resource "bowtie_controller_approval" "east" {
 - `device_id` (String) The ID of the Controller's own device.
 - `id` (String) The Controller ID.
 - `public_address` (String) The Controller's public address.
-- `site_id` (String) The site the Controller belongs to.
+- `site_id` (String) The site the Controller belongs to. Empty until the Controller has finished joining, which it does shortly after its approval.
