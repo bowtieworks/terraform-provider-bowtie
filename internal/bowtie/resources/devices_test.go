@@ -82,6 +82,13 @@ func TestAccDeviceApproval(t *testing.T) {
 			Check:  expect("state", state, "rejected"),
 		},
 		resource.TestStep{
+			Config:        approval("laptop", `state = "rejected"`),
+			ResourceName:  "bowtie_device_approval.d",
+			ImportState:   true,
+			ImportStateId: "device-c1",
+			ExpectError:   regexp.MustCompile("Device belongs to a Controller"),
+		},
+		resource.TestStep{
 			Config:            approval("laptop", `state = "rejected"`),
 			ResourceName:      "bowtie_device_approval.d",
 			ImportState:       true,

@@ -105,6 +105,10 @@ func (r *deviceApprovalResource) Configure(ctx context.Context, req resource.Con
 	r.client = c
 }
 
+func addControllerDeviceError(diags *diag.Diagnostics, id string) {
+	diags.AddAttributeError(path.Root("device_id"), "Device belongs to a Controller", fmt.Sprintf("Device %s is a Controller. Use bowtie_controller_approval for it.", id))
+}
+
 func (r *deviceApprovalResource) apply(plan *deviceApprovalResourceModel, diags *diag.Diagnostics) {
 	id := plan.DeviceID.ValueString()
 	devices, err := r.client.ListDevices()
@@ -118,7 +122,7 @@ func (r *deviceApprovalResource) apply(plan *deviceApprovalResourceModel, diags 
 		return
 	}
 	if device.IsController() {
-		diags.AddAttributeError(path.Root("device_id"), "Device belongs to a Controller", fmt.Sprintf("Device %s is a Controller. Use bowtie_controller_approval for it.", id))
+		addControllerDeviceError(diags, id)
 		return
 	}
 
@@ -168,6 +172,12 @@ func (r *deviceApprovalResource) Read(ctx context.Context, req resource.ReadRequ
 	if !ok {
 		resp.Diagnostics.AddAttributeWarning(path.Root("device_id"), "Device not found, removing its approval from state", state.DeviceID.ValueString())
 		resp.State.RemoveResource(ctx)
+		return
+	}
+	// Without this, importing a Controller's device and destroying it would
+	// reject the Controller.
+	if device.IsController() {
+		addControllerDeviceError(&resp.Diagnostics, device.ID)
 		return
 	}
 
