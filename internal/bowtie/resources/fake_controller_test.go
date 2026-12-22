@@ -160,7 +160,7 @@ func (f *fakeController) serve(w http.ResponseWriter, r *http.Request) {
 		for _, controller := range f.controllers {
 			all = append(all, controller)
 		}
-		reply(http.StatusOK, all)
+		reply(http.StatusOK, object{"controllers": all})
 	case path == "/organization/controller":
 		posted := object{}
 		_ = json.NewDecoder(r.Body).Decode(&posted)

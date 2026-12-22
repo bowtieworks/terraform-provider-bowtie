@@ -103,11 +103,13 @@ func (s ControllerSettings) MarshalJSON() ([]byte, error) {
 
 // ListControllers returns every Controller registered in the organization.
 func (c *Client) ListControllers() ([]ControllerSettings, error) {
-	var controllers []ControllerSettings
-	if err := c.getListJSON(&controllers, "/organization/controller", "/organization/controller/"); err != nil {
+	var response struct {
+		Controllers []ControllerSettings `json:"controllers"`
+	}
+	if err := c.getListJSON(&response, "/organization/controller", "/organization/controller/"); err != nil {
 		return nil, err
 	}
-	return controllers, nil
+	return response.Controllers, nil
 }
 
 // GetController reads a single Controller's full representation by ID.
