@@ -155,6 +155,11 @@ tunes behavior is left out of the configuration, such as the sites of a policy
 or the device limit of a user, Terraform keeps the value on the Controller. Set
 it to manage it, or to `[]` to clear a list.
 
+**Upgrading from v0.7.1 or earlier.** Those versions never applied
+`is_dns64 = false` on `bowtie_dns`. If your configuration sets it, the first
+apply after the upgrade turns DNS64 off for that domain. Check the plan first,
+and remove the setting if you want to keep DNS64 on.
+
 ## Pulumi
 
 The same resources are available through Pulumi. A
