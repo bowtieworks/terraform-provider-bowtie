@@ -91,6 +91,14 @@ resource "bowtie_policy" "managed_devices" {
 
 Then run `terraform plan` and `terraform apply` as usual.
 
+## Manage an existing deployment
+
+You can bring a deployment that was set up in the Control Plane under Terraform
+without recreating it. [`tools/import-blocks.py`](./tools/import-blocks.py)
+lists what is on your Controller as Terraform import blocks, and Terraform
+writes the matching configuration. Follow
+[the guide](./docs/guides/manage-existing-deployment.md).
+
 ## Resources and data sources
 
 Full reference documentation, including every attribute and import syntax, lives

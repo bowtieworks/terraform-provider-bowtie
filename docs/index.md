@@ -16,6 +16,15 @@ Note that you must configure appropriate credentials to authenticate with the Bo
 
 For more documentation about installing and configuring Bowtie, refer to the official [Bowtie documentation](https://docs.bowtie.works/).
 
+The provider works with any Bowtie Controller it can reach over HTTPS, in any cloud or on premises.
+
+## Where to start
+
+- **You already have a deployment.** Follow [Manage an existing deployment](https://registry.terraform.io/providers/bowtieworks/bowtie/latest/docs/guides/manage-existing-deployment) to bring your sites, resources, policies, groups, and DNS settings under Terraform without recreating them.
+- **You want to manage access.** See [`bowtie_policy`](https://registry.terraform.io/providers/bowtieworks/bowtie/latest/docs/resources/policy), [`bowtie_resource`](https://registry.terraform.io/providers/bowtieworks/bowtie/latest/docs/resources/resource), and [`bowtie_resource_group`](https://registry.terraform.io/providers/bowtieworks/bowtie/latest/docs/resources/resource_group).
+- **You want to approve devices and Controllers.** See [`bowtie_device_approval`](https://registry.terraform.io/providers/bowtieworks/bowtie/latest/docs/resources/device_approval), [`bowtie_device_group_membership`](https://registry.terraform.io/providers/bowtieworks/bowtie/latest/docs/resources/device_group_membership), and [`bowtie_controller_approval`](https://registry.terraform.io/providers/bowtieworks/bowtie/latest/docs/resources/controller_approval).
+- **You are building new Controllers.** The [starter kits](https://github.com/bowtieworks/terraform-cloud-starter-kits) have example code for AWS, Azure, and Google Cloud.
+
 ## Authentication
 
 The provider authenticates to the Controller as a Bowtie user. Create a **dedicated service account** for Terraform rather than reusing a human administrator's login:
