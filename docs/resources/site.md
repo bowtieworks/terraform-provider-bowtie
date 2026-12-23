@@ -32,7 +32,7 @@ resource "bowtie_site" "corp" {
 ### Read-Only
 
 - `id` (String) Internal resource ID.
-- `last_updated` (String) The last time this object was updated using terraform. _Not part of the api_ just a piece of provider metadata.
+- `last_updated` (String) The last time this object was updated using Terraform. Provider metadata, _not part of the API_.
 
 ## Import
 

@@ -131,30 +131,17 @@ func (r *ipv6RangeResource) Update(ctx context.Context, req resource.UpdateReque
 		return
 	}
 
-	// Always send the existing prefix so the Controller never regenerates a new
-	// one (which would renumber every device assigned from this pool). The plan
-	// normally carries the prefix via UseStateForUnknown; fall back to a read if
-	// it is somehow empty.
-	var rangeValue string
-	if !plan.Range.IsNull() && !plan.Range.IsUnknown() {
-		rangeValue = plan.Range.ValueString()
+	current, err := r.client.GetIPv6Range(plan.ID.ValueString())
+	if err != nil {
+		resp.Diagnostics.AddError("Failed reading IPv6 range before update", err.Error())
+		return
 	}
-	if rangeValue == "" {
-		current, err := r.client.GetIPv6Range(plan.ID.ValueString())
-		if err != nil {
-			if isNotFoundError(err) {
-				resp.Diagnostics.AddAttributeWarning(
-					path.Root("id"),
-					"IPv6 range not found, removing from state",
-					plan.ID.ValueString(),
-				)
-				resp.State.RemoveResource(ctx)
-				return
-			}
-			resp.Diagnostics.AddError("Failed reading IPv6 range before update", err.Error())
-			return
-		}
-		rangeValue = current.Range
+
+	// Always send the existing prefix so the Controller never regenerates a new
+	// one (which would renumber every device assigned from this pool).
+	rangeValue := current.Range
+	if isSet(plan.Range) && plan.Range.ValueString() != "" {
+		rangeValue = plan.Range.ValueString()
 	}
 	if rangeValue == "" {
 		resp.Diagnostics.AddAttributeError(
@@ -169,6 +156,8 @@ func (r *ipv6RangeResource) Update(ctx context.Context, req resource.UpdateReque
 		ID:                      plan.ID.ValueString(),
 		Range:                   rangeValue,
 		AssignAddressesFromHere: plan.AssignAddressesFromHere.ValueBool(),
+		// Not managed here, and reset by the Controller when left out.
+		SiteStrategies: current.SiteStrategies,
 	})
 	if err != nil {
 		resp.Diagnostics.AddError("Failed updating IPv6 range", err.Error())

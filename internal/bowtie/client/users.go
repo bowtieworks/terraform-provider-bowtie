@@ -19,6 +19,10 @@ type BowtieUser struct {
 	AuthzUsers        *bool  `json:"authz_users,omitempty"`
 	Status            string `json:"status,omitempty"`
 	Role              string `json:"role,omitempty"`
+	// DeviceLimit caps how many devices the user may have; nil means the
+	// organization default. The Controller clears the limit on every write that
+	// leaves it out, so updates must send the current one back.
+	DeviceLimit *int64 `json:"device_limit,omitempty"`
 }
 
 func (c *Client) GetUsers() (map[string]BowtieUser, error) {
@@ -49,7 +53,7 @@ func (c *Client) GetUserByEmail(ctx context.Context, email string) (BowtieUser, 
 		}
 	}
 
-	return BowtieUser{}, fmt.Errorf("user not found")
+	return BowtieUser{}, fmt.Errorf("user %w", ErrNotFound)
 }
 
 func (c *Client) GetUser(id string) (BowtieUser, error) {
@@ -69,13 +73,7 @@ func (c *Client) GetUser(id string) (BowtieUser, error) {
 }
 
 func (c *Client) DeleteUser(ctx context.Context, id string) error {
-	req, err := http.NewRequest(http.MethodDelete, c.getHostURL(fmt.Sprintf("/user/%s", id)), nil)
-	if err != nil {
-		return err
-	}
-
-	_, err = c.doRequest(req)
-	return err
+	return c.delete(fmt.Sprintf("/user/%s", id))
 }
 
 func (c *Client) DisableUser(ctx context.Context, id string) error {
@@ -98,7 +96,7 @@ func (c *Client) DisableUser(ctx context.Context, id string) error {
 	return err
 }
 
-func (c *Client) UpsertUser(id, name, email, role string, authzPolicies, authzUsers, authzControlPlane, authzDevices, enabled bool) (string, error) {
+func (c *Client) UpsertUser(id, name, email, role string, authzPolicies, authzUsers, authzControlPlane, authzDevices, enabled bool, deviceLimit *int64) (string, error) {
 	payload := BowtieUser{
 		ID:                id,
 		Name:              name,
@@ -109,6 +107,7 @@ func (c *Client) UpsertUser(id, name, email, role string, authzPolicies, authzUs
 		AuthzUsers:        &authzUsers,
 		Role:              role,
 		Status:            "Active",
+		DeviceLimit:       deviceLimit,
 	}
 
 	if !enabled {

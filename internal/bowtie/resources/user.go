@@ -2,15 +2,18 @@ package resources
 
 import (
 	"context"
+	"net/http"
 
 	"github.com/bowtieworks/terraform-provider-bowtie/internal/bowtie/client"
 	"github.com/google/uuid"
+	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
@@ -36,6 +39,26 @@ type UserResourceModel struct {
 	AuthzUsers        types.Bool   `tfsdk:"authz_users"`
 	Enabled           types.Bool   `tfsdk:"enabled"`
 	Role              types.String `tfsdk:"role"`
+	DeviceLimit       types.Int64  `tfsdk:"device_limit"`
+}
+
+// organizationDeviceLimit is how the configuration spells "no limit of its
+// own", which the API spells null.
+const organizationDeviceLimit = -1
+
+func deviceLimitToModel(limit *int64) types.Int64 {
+	if limit == nil {
+		return types.Int64Value(organizationDeviceLimit)
+	}
+	return types.Int64Value(*limit)
+}
+
+func deviceLimitToClient(limit types.Int64) *int64 {
+	if !isSetInt(limit) || limit.ValueInt64() == organizationDeviceLimit {
+		return nil
+	}
+	value := limit.ValueInt64()
+	return &value
 }
 
 func NewUserResource() resource.Resource {
@@ -105,7 +128,7 @@ func (u *UserResource) Schema(ctx context.Context, req resource.SchemaRequest, r
 				Computed:            true,
 				Optional:            true,
 				Default:             stringdefault.StaticString("User"),
-				MarkdownDescription: "What role the user is assigned. Value must be one of `Ownder`, `User`, `FullAdministrator`, or `LimitedAdministrator`.",
+				MarkdownDescription: "What role the user is assigned. Value must be one of `Owner`, `User`, `FullAdministrator`, or `LimitedAdministrator`.",
 				Validators: []validator.String{
 					stringvalidator.OneOf("Owner", "User", "LimitedAdministrator", "FullAdministrator"),
 				},
@@ -115,6 +138,17 @@ func (u *UserResource) Schema(ctx context.Context, req resource.SchemaRequest, r
 				Optional:            true,
 				Default:             booldefault.StaticBool(true),
 				MarkdownDescription: "Configures if the user is `Active` or `Disabled`.",
+			},
+			"device_limit": schema.Int64Attribute{
+				Computed:            true,
+				Optional:            true,
+				MarkdownDescription: "How many devices the user may have. Set to `-1` to use the organization default. When omitted, the limit set on the Controller is kept.",
+				Validators: []validator.Int64{
+					int64validator.AtLeast(organizationDeviceLimit),
+				},
+				PlanModifiers: []planmodifier.Int64{
+					int64planmodifier.UseStateForUnknown(),
+				},
 			},
 		},
 	}
@@ -157,6 +191,7 @@ func (u *UserResource) Create(ctx context.Context, req resource.CreateRequest, r
 		plan.AuthzControlPlane.ValueBool(),
 		plan.AuthzDevices.ValueBool(),
 		plan.Enabled.ValueBool(),
+		deviceLimitToClient(plan.DeviceLimit),
 	)
 
 	if err != nil {
@@ -166,6 +201,7 @@ func (u *UserResource) Create(ctx context.Context, req resource.CreateRequest, r
 		)
 		return
 	}
+	fillUnknown(&plan.DeviceLimit, types.Int64Value(organizationDeviceLimit))
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
@@ -179,6 +215,15 @@ func (u *UserResource) Read(ctx context.Context, req resource.ReadRequest, resp 
 
 	user, err := u.client.GetUser(state.ID.ValueString())
 	if err != nil {
+		if isNotFoundError(err) {
+			resp.Diagnostics.AddAttributeWarning(
+				path.Root("id"),
+				"User not found, removing from state",
+				state.ID.ValueString(),
+			)
+			resp.State.RemoveResource(ctx)
+			return
+		}
 		resp.Diagnostics.AddError(
 			"Failed reading the user: "+state.ID.ValueString(),
 			"Unexpected error reading the user: "+err.Error(),
@@ -192,22 +237,42 @@ func (u *UserResource) Read(ctx context.Context, req resource.ReadRequest, resp 
 
 	state.Enabled = types.BoolValue(user.Status == "Active")
 
-	state.AuthzControlPlane = types.BoolValue(*user.AuthzControlPlane)
-	state.AuthzDevices = types.BoolValue(*user.AuthzDevices)
-	state.AuthzPolicies = types.BoolValue(*user.AuthzPolicies)
-	state.AuthzUsers = types.BoolValue(*user.AuthzUsers)
+	state.AuthzControlPlane = types.BoolValue(user.AuthzControlPlane != nil && *user.AuthzControlPlane)
+	state.AuthzDevices = types.BoolValue(user.AuthzDevices != nil && *user.AuthzDevices)
+	state.AuthzPolicies = types.BoolValue(user.AuthzPolicies != nil && *user.AuthzPolicies)
+	state.AuthzUsers = types.BoolValue(user.AuthzUsers != nil && *user.AuthzUsers)
+
+	state.DeviceLimit = deviceLimitToModel(user.DeviceLimit)
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
 
 func (u *UserResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var plan UserResourceModel
+	var configLimit types.Int64
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("device_limit"), &configLimit)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
-	_, err := u.client.UpsertUser(
+	current, err := u.client.GetUser(plan.ID.ValueString())
+	if err != nil {
+		resp.Diagnostics.AddError(
+			"Failed to update the user: "+plan.ID.ValueString(),
+			"Unexpected error reading the user before updating it: "+err.Error(),
+		)
+		return
+	}
+
+	var unmanaged unmanagedFields
+	plan.DeviceLimit = keepUnmanaged(&unmanaged, "device_limit", configLimit, plan.DeviceLimit, deviceLimitToModel(current.DeviceLimit))
+	unmanaged.report("User "+plan.ID.ValueString(), &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	_, err = u.client.UpsertUser(
 		plan.ID.ValueString(),
 		plan.Name.ValueString(),
 		plan.Email.ValueString(),
@@ -217,11 +282,12 @@ func (u *UserResource) Update(ctx context.Context, req resource.UpdateRequest, r
 		plan.AuthzControlPlane.ValueBool(),
 		plan.AuthzDevices.ValueBool(),
 		plan.Enabled.ValueBool(),
+		deviceLimitToClient(plan.DeviceLimit),
 	)
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Failed to update the user: "+plan.ID.ValueString(),
-			"Unexpected error updating the user"+err.Error(),
+			"Unexpected error updating the user: "+err.Error(),
 		)
 		return
 	}
@@ -236,13 +302,38 @@ func (u *UserResource) Delete(ctx context.Context, req resource.DeleteRequest, r
 		return
 	}
 
-	err := u.client.DeleteUser(ctx, plan.ID.ValueString())
-	if err != nil {
+	if err := u.deleteUser(ctx, plan.ID.ValueString()); err != nil {
 		resp.Diagnostics.AddError(
 			"Failed to delete user: "+plan.ID.ValueString(),
 			"Unexpected error deleting user: "+err.Error(),
 		)
 	}
+}
+
+// deleteUser removes a user. The Controller refuses to delete one that is still
+// active, so disable it first when that is what stands in the way. Deleting an
+// Owner is refused for another reason, and must not lock that Owner out.
+func (u *UserResource) deleteUser(ctx context.Context, id string) error {
+	refused := u.client.DeleteUser(ctx, id)
+	if !client.HasStatus(refused, http.StatusConflict) {
+		return refused
+	}
+
+	user, err := u.client.GetUser(id)
+	if err != nil {
+		if isNotFoundError(err) {
+			return nil
+		}
+		return err
+	}
+	if user.Status != "Active" || user.Role == "Owner" {
+		return refused
+	}
+
+	if err := u.client.DisableUser(ctx, id); err != nil {
+		return err
+	}
+	return u.client.DeleteUser(ctx, id)
 }
 
 func (u *UserResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {

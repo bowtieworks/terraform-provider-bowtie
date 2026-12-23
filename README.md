@@ -100,13 +100,17 @@ in [`docs/`](./docs) and on the Terraform Registry.
 
 - `bowtie_policy`: a rule granting or denying a source access to a resource
   group, with `always` / `authenticated_user` / `user` / `device` /
-  `user_group` / `device_group` matchers and `and` / `or` / `nor` composition.
+  `user_group` / `device_group` / `cidr` matchers and `and` / `or` / `nor`
+  composition, optionally limited to some sites.
 - `bowtie_resource` / `bowtie_resource_group`: network objects and the groups
   policies target.
 - `bowtie_collection`: reusable sets of IPs, CIDRs, DNS names, or nested
   collections, with optional per-member expiry.
 - `bowtie_group` / `bowtie_group_membership`: user groups and their members.
-- `bowtie_device_group`: device groups referenced by policy sources.
+- `bowtie_device_group` / `bowtie_device_group_membership`: device groups
+  referenced by policy sources, and the devices in them.
+- `bowtie_device_approval`: accepts or rejects an enrolled device. Destroying it
+  rejects the device.
 
 **Access and routing**
 
@@ -116,7 +120,10 @@ in [`docs/`](./docs) and on the Terraform Registry.
 **Controller lifecycle** (fleet management and upgrade orchestration as code):
 
 - `bowtie_controller`: a Controller's update strategy, stagger, minimum
-  release age, and pre-release opt-in (import-only; Controllers self-register).
+  release age, pre-release opt-in, and DNS settings (import-only; Controllers
+  self-register).
+- `bowtie_controller_approval`: lets a new Controller join, by the fingerprint
+  of its key.
 - `bowtie_org_config`: organization-wide defaults, including the update
   strategy Controllers inherit, device-lifecycle automation, and quorum
   settings (singleton; import-only).
@@ -139,7 +146,19 @@ deletion.
 
 **Data sources** look objects up by name so you can reference their IDs:
 `bowtie_resource_group`, `bowtie_group`, `bowtie_device_group`,
-`bowtie_collection`, `bowtie_user`, `bowtie_device`.
+`bowtie_collection`, `bowtie_user`, `bowtie_device`, `bowtie_site`. Look a
+Controller up by address with `bowtie_controller`, and list devices with
+`bowtie_devices`.
+
+**Settings changed in the Control Plane.** When a setting that limits access or
+tunes behavior is left out of the configuration, such as the sites of a policy
+or the device limit of a user, Terraform keeps the value on the Controller. Set
+it to manage it, or to `[]` to clear a list.
+
+**Upgrading from v0.7.1 or earlier.** Those versions never applied
+`is_dns64 = false` on `bowtie_dns`. If your configuration sets it, the first
+apply after the upgrade turns DNS64 off for that domain. Check the plan first,
+and remove the setting if you want to keep DNS64 on.
 
 ## Pulumi
 

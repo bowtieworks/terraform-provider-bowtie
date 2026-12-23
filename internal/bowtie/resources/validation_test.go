@@ -147,20 +147,27 @@ func TestTaggedValueToStateDropsStaleValueForNoValueVariant(t *testing.T) {
 	}
 }
 
-func TestIsNotFoundError(t *testing.T) {
-	for _, msg := range []string{"HTTP 404 Not Found: missing", "ipv6 range not found: id"} {
-		if !isNotFoundError(errString(msg)) {
-			t.Fatalf("expected %q to be treated as not found", msg)
-		}
-	}
-}
-
 func stringPointer(s string) *string {
 	return &s
 }
 
-type errString string
-
-func (e errString) Error() string {
-	return string(e)
+func TestValidateTaggedValueAcceptsUnknownValue(t *testing.T) {
+	variants := map[string]bool{"specific": true}
+	for _, tt := range []struct {
+		name    string
+		kind    string
+		value   types.String
+		invalid bool
+	}{
+		{"unknown value", "specific", types.StringUnknown(), false},
+		{"missing value", "specific", types.StringNull(), true},
+		{"unexpected value", "manual", types.StringValue("x"), true},
+		{"possibly null value", "manual", types.StringUnknown(), false},
+	} {
+		var diags diag.Diagnostics
+		validateTaggedValue(types.StringValue(tt.kind), tt.value, path.Root("v"), "v", variants, &diags)
+		if diags.HasError() != tt.invalid {
+			t.Errorf("%s: invalid = %t, want %t", tt.name, diags.HasError(), tt.invalid)
+		}
+	}
 }

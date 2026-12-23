@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"reflect"
 	"strings"
 )
 
@@ -20,8 +21,7 @@ type TaggedValue struct {
 // GET/POST /organization/controller. The update endpoint overlays the posted
 // payload onto the existing record, so callers must read the current
 // representation, change only the fields they manage, and post the whole thing
-// back. Server-computed and unmanaged fields are kept as json.RawMessage so
-// they round-trip unchanged.
+// back. Server-computed and unmanaged fields round-trip unchanged.
 type ControllerSettings struct {
 	ID                              string          `json:"id"`
 	SiteID                          *string         `json:"site_id"`
@@ -54,15 +54,62 @@ type ControllerSettings struct {
 	MinimumPeersBehavior            json.RawMessage `json:"minimum_peers_behavior,omitempty"`
 	AllowTemporaryConsoleUsers      bool            `json:"allow_temporary_console_users"`
 	SSHListener                     *string         `json:"ssh_listener"`
+	DNSUpstreamChoiceStrategy       *string         `json:"dns_upstream_choice_strategy,omitempty"`
+	DNSFallbackServers              *[]string       `json:"dns_fallback_servers,omitempty"`
+	DNSAdditionalAddresses          *[]string       `json:"dns_additional_addresses,omitempty"`
+	DNSListenAll                    *bool           `json:"dns_listen_all,omitempty"`
+
+	// unknown holds the fields this provider does not model. The Controller
+	// resets a setting that is missing from an update, so they are sent back
+	// untouched.
+	unknown map[string]json.RawMessage
+}
+
+type controllerSettingsFields ControllerSettings
+
+func (s *ControllerSettings) UnmarshalJSON(data []byte) error {
+	var fields controllerSettingsFields
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	all := map[string]json.RawMessage{}
+	if err := json.Unmarshal(data, &all); err != nil {
+		return err
+	}
+	known := reflect.TypeOf(fields)
+	for i := 0; i < known.NumField(); i++ {
+		name, _, _ := strings.Cut(known.Field(i).Tag.Get("json"), ",")
+		delete(all, name)
+	}
+	*s = ControllerSettings(fields)
+	s.unknown = all
+	return nil
+}
+
+func (s ControllerSettings) MarshalJSON() ([]byte, error) {
+	known, err := json.Marshal(controllerSettingsFields(s))
+	if err != nil {
+		return nil, err
+	}
+	all := map[string]json.RawMessage{}
+	for name, value := range s.unknown {
+		all[name] = value
+	}
+	if err := json.Unmarshal(known, &all); err != nil {
+		return nil, err
+	}
+	return json.Marshal(all)
 }
 
 // ListControllers returns every Controller registered in the organization.
 func (c *Client) ListControllers() ([]ControllerSettings, error) {
-	var controllers []ControllerSettings
-	if err := c.getListJSON(&controllers, "/organization/controller", "/organization/controller/"); err != nil {
+	var response struct {
+		Controllers []ControllerSettings `json:"controllers"`
+	}
+	if err := c.getListJSON(&response, "/organization/controller", "/organization/controller/"); err != nil {
 		return nil, err
 	}
-	return controllers, nil
+	return response.Controllers, nil
 }
 
 // GetController reads a single Controller's full representation by ID.
@@ -102,10 +149,5 @@ func (c *Client) UpdateController(settings *ControllerSettings) (*ControllerSett
 
 // DeleteController removes a Controller record from the control plane.
 func (c *Client) DeleteController(id string) error {
-	req, err := http.NewRequest(http.MethodDelete, c.getHostURL(fmt.Sprintf("/organization/controller/%s", id)), nil)
-	if err != nil {
-		return err
-	}
-	_, err = c.doRequest(req)
-	return err
+	return c.delete(fmt.Sprintf("/organization/controller/%s", id))
 }

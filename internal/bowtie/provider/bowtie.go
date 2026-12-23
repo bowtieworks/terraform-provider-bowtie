@@ -213,9 +213,12 @@ func (b *BowtieProvider) Resources(_ context.Context) []func() resource.Resource
 		resources.NewUserResource,
 		resources.NewPolicyResource,
 		resources.NewDeviceGroupResource,
+		resources.NewDeviceGroupMembershipResource,
+		resources.NewDeviceApprovalResource,
 		resources.NewCollectionResource,
 		resources.NewRouteExclusionResource,
 		resources.NewControllerResource,
+		resources.NewControllerApprovalResource,
 		resources.NewIPv4RangeResource,
 		resources.NewIPv6RangeResource,
 		resources.NewOrgConfigResource,
@@ -230,5 +233,8 @@ func (b *BowtieProvider) DataSources(_ context.Context) []func() datasource.Data
 		data_sources.NewDeviceGroupDataSource,
 		data_sources.NewCollectionDataSource,
 		data_sources.NewDeviceDataSource,
+		data_sources.NewDevicesDataSource,
+		data_sources.NewSiteDataSource,
+		data_sources.NewControllerDataSource,
 	}
 }

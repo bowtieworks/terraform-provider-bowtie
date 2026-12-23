@@ -28,3 +28,13 @@ resource "bowtie_policy" "managed_devices" {
   dest   = bowtie_resource_group.internal_tools.id
   action = "Accept"
 }
+
+# Apply a policy only at one site.
+resource "bowtie_policy" "lab_only" {
+  source = {
+    cidr = "10.20.0.0/16"
+  }
+  dest               = bowtie_resource_group.internal_tools.id
+  action             = "Accept"
+  include_only_sites = [bowtie_site.corp.id]
+}

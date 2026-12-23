@@ -36,8 +36,9 @@ resource "bowtie_dns_block_list" "example" {
 
 ### Optional
 
-- `override_to_allow` (List of String) Optional list of DNS names to exclude from any retrieved DNS block lists.
-- `upstream` (String) An upstream URL that returns a DNS block list.
+- `is_allowlist` (Boolean) Whether the names in this list are allowed instead of blocked. New lists block. Changing this recreates the list.
+- `override_to_allow` (List of String) Optional list of DNS names to exclude from any retrieved DNS block lists. An allow list cannot have any.
+- `upstream` (String) An upstream URL that returns a DNS block list. The Controller needs one to create or change a list.
 
 ### Read-Only
 

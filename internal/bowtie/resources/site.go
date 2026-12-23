@@ -52,7 +52,7 @@ If you are managing pre-existing sites, you may wish to import sites as outlined
 				},
 			},
 			"last_updated": schema.StringAttribute{
-				MarkdownDescription: "The last time this object was updated using terraform. _Not part of the api_ just a piece of provider metadata.",
+				MarkdownDescription: "The last time this object was updated using Terraform. Provider metadata, _not part of the API_.",
 				Computed:            true,
 			},
 			"name": schema.StringAttribute{

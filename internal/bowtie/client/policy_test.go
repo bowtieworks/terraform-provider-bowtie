@@ -106,11 +106,29 @@ func TestPredicateUnmarshal(t *testing.T) {
 	}
 }
 
-func TestPredicateUnmarshalRejectsUnknown(t *testing.T) {
-	for _, raw := range []string{`"Nonsense"`, `{"Bogus":"x"}`, `{"User":"a","Device":"b"}`} {
+func TestPredicateUnmarshalRejectsMalformed(t *testing.T) {
+	for _, raw := range []string{`{}`, `{"User":"a","Device":"b"}`, `7`} {
 		var p BowtiePredicate
 		if err := json.Unmarshal([]byte(raw), &p); err == nil {
 			t.Errorf("expected error unmarshaling %s", raw)
+		}
+	}
+}
+
+func TestPredicateKeepsUnknownVariantsReadOnly(t *testing.T) {
+	for raw, want := range map[string]string{
+		`"Nonsense"`:    "Nonsense",
+		`{"Bogus":[1]}`: "Bogus",
+	} {
+		var p BowtiePredicate
+		if err := json.Unmarshal([]byte(raw), &p); err != nil {
+			t.Fatalf("unmarshal %s: %v", raw, err)
+		}
+		if p.Unsupported != want {
+			t.Errorf("Unsupported = %q, want %q", p.Unsupported, want)
+		}
+		if _, err := json.Marshal(p); err == nil {
+			t.Errorf("an unknown predicate must not be written back: %s", raw)
 		}
 	}
 }
@@ -123,6 +141,7 @@ func TestPredicateRoundTrip(t *testing.T) {
 		{Device: "d"},
 		{InUserGroup: "ug"},
 		{InDeviceGroup: "dg"},
+		{Cidr: "192.0.2.0/24"},
 		{And: []BowtiePolicySource{{ID: "1", Predicate: BowtiePredicate{User: "u"}}}},
 		{Or: []BowtiePolicySource{{ID: "2", Predicate: BowtiePredicate{Device: "d"}}}},
 		{Nor: []BowtiePolicySource{{ID: "3", Predicate: BowtiePredicate{Always: true}}}},

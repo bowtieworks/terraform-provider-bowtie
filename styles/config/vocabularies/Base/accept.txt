@@ -1,5 +1,5 @@
 [Bb]owtie
-URL
+apply_strategy
 bowtie_[a-z_]+
 CIDRs
 clear_fields
@@ -9,10 +9,19 @@ datacenter
 declaratively
 dest
 device_group
+https_endpoint
+include_controllers
+include_only_sites
+journalctl
 Keepalive
 lazily
+match_only_[a-z_]*
 matchers
+next_hop
+public_address
+remove_on_destroy
 Rollout
 site_strategies
 systemd
+URL
 user_group

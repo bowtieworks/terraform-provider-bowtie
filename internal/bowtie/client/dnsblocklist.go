@@ -7,13 +7,13 @@ import (
 	"net/http"
 )
 
-func (c *Client) UpsertDNSBlockList(id string, name string, upstream string, override_to_allow string) error {
+func (c *Client) UpsertDNSBlockList(id string, name string, upstream string, override_to_allow string, is_allowlist bool) error {
 	var payload DNSBlockList = DNSBlockList{
 		ID:              id,
 		Name:            name,
 		Upstream:        upstream,
 		OverrideToAllow: override_to_allow,
-		IsAllowlist:     false,
+		IsAllowlist:     is_allowlist,
 	}
 
 	body, err := json.Marshal(payload)
@@ -31,13 +31,7 @@ func (c *Client) UpsertDNSBlockList(id string, name string, upstream string, ove
 }
 
 func (c *Client) DeleteDNSBlockList(id string) error {
-	req, err := http.NewRequest(http.MethodDelete, c.getHostURL(fmt.Sprintf("/dns_block_list/%s", id)), nil)
-	if err != nil {
-		return err
-	}
-
-	_, err = c.doRequest(req)
-	return err
+	return c.delete(fmt.Sprintf("/dns_block_list/%s", id))
 }
 
 func (c *Client) GetDNSBlockLists() (map[string]DNSBlockList, error) {

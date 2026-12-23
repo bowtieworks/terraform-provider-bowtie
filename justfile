@@ -35,8 +35,11 @@ stylecheck: generate
 	vale docs
 
 # Run the tests
+#
+# Avoid ./... here: the Controller container writes root-only directories under
+# container/, and go fails when it cannot read them.
 test:
-	go test -v ./... -count=1
+	go test -v . ./internal/... ./shim/... -count=1
 
 # Run all tests, including acceptance tests
 acceptance-test: container

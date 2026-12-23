@@ -20,3 +20,13 @@ resource "bowtie_site_range" "dc_v6" {
   description = "The datacenter internal network range"
   ipv6_range  = "64:ff9b:1::/48"
 }
+
+# Offer a range only to some devices:
+resource "bowtie_site_range" "lab" {
+  site_id = bowtie_site.corp.id
+
+  name                     = "Lab"
+  ipv4_range               = "10.20.0.0/16"
+  match_only_device_os     = "linux"
+  match_only_device_groups = [bowtie_device_group.servers.id]
+}
