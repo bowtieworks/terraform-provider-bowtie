@@ -240,7 +240,7 @@ func TestAccControllerApprovalAdoptsAndRemoves(t *testing.T) {
 		resource.TestStep{
 			PreConfig:   setState("rejected"),
 			Config:      approveController("c1", `wait_for = "0s"`),
-			ExpectError: regexp.MustCompile("is\\s+rejected"),
+			ExpectError: regexp.MustCompile(`is\s+rejected`),
 		},
 		resource.TestStep{
 			PreConfig: setState("accepted"),
