@@ -76,7 +76,7 @@ If the plan shows a change, edit `generated.tf` to match the Controller before y
 terraform apply
 ```
 
-This records the objects in Terraform's state. Run `terraform plan` again to confirm that there are no changes, then delete `imports.tf`.
+This records the objects in the Terraform state. Run `terraform plan` again to confirm that there are no changes, then delete `imports.tf`.
 
 ## 5. Make it easier to maintain
 
