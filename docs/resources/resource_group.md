@@ -17,6 +17,7 @@ Group *resources* into *resource groups* which may be then targeted by *policies
 resource "bowtie_resource_group" "single" {
   name      = "Internal Address"
   resources = ["a2f99c6e-e9a2-401e-ab2d-3b62e02a2f5d"]
+  inherited = []
 }
 
 # Define HTTP and HTTPS access to all addresses under the CIDR range
@@ -64,6 +65,7 @@ resource "bowtie_resource" "corp" {
 resource "bowtie_resource_group" "corp" {
   name      = "Corporate Resources"
   resources = [bowtie_resource.corp.id]
+  inherited = []
 }
 
 # Combine resources and inherit from other resource groups:
